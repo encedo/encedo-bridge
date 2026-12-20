@@ -65,7 +65,8 @@ type ui struct {
 	// that a test can stand in for the PPA and for the person.
 	dial        func(url string, insecureTLS bool) ppa.Module
 	askPassword func(title string, then func(password []byte))
-	busy        string // what is being done with the PPA right now, "" when nothing
+	post        ppa.Post // how a registration reaches the gateway
+	busy        string   // what is being done with the PPA right now, "" when nothing
 
 	// The bridge. cancel is nil while it is not running; done closes when it has stopped.
 	mu     sync.Mutex
@@ -141,6 +142,7 @@ func main() {
 	u := &ui{app: a, cfgPath: *configPath, rows: map[string]*widget.Label{}, do: fyne.Do}
 	u.dial = func(url string, insecureTLS bool) ppa.Module { return ppa.Dial(url, insecureTLS) }
 	u.askPassword = u.passwordDialog
+	u.post = ppa.HTTPPost
 	u.win = a.NewWindow(windowTitle)
 	u.build()
 	u.setupTray()
@@ -263,11 +265,19 @@ func (u *ui) protect(url string, insecureTLS bool, password []byte) {
 		defer u.work.Done()
 		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 		defer cancel()
-		err := ppa.Setup(ctx, u.dial(url, insecureTLS), url, insecureTLS, password, &cfg)
-		wipe(password)
+		m := u.dial(url, insecureTLS)
+		err := ppa.Setup(ctx, m, url, insecureTLS, password, &cfg)
 		if err == nil {
-			err = cfg.Save(u.cfgPath)
+			err = cfg.Save(u.cfgPath) // the key in the module exists now, whatever the gateway says
 		}
+		var reg ppa.Registration
+		var regErr error
+		if err == nil {
+			if reg, regErr = ppa.Register(ctx, m, password, &cfg, u.post); regErr == nil {
+				err = cfg.Save(u.cfgPath)
+			}
+		}
+		wipe(password)
 		u.do(func() {
 			u.setBusy("")
 			if err != nil {
@@ -276,7 +286,14 @@ func (u *ui) protect(url string, insecureTLS bool, password []byte) {
 			}
 			u.cfg = &cfg
 			u.logf("the bridge's key is now sealed to the PPA, for %s", cfg.Name)
-			u.logf("it is a new key: the gateway needs the new public key (Settings)")
+			switch {
+			case regErr != nil:
+				u.logf("not registered at the gateway: %v", regErr)
+			case reg.State == "active":
+				u.logf("registered at the gateway, tunnel address %s", reg.Address)
+			default:
+				u.logf("registered at the gateway, tunnel address %s; the name works about a minute after Connect", reg.Address)
+			}
 			u.render()
 		})
 	}()

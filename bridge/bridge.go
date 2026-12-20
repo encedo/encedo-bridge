@@ -44,6 +44,7 @@ const (
 	DefaultGatewayPublicKey = "aMWpqlwj9M6zpnfIqqBP7Ff/pi8SsSpHUeyI/li8UEU="
 	DefaultGatewayEndpoint  = "wg2.ence.do:51821"
 	DefaultGatewayAddress   = "10.255.0.1"
+	DefaultGatewayAPI       = "https://wg2.ence.do:8080"
 	DefaultTarget           = "192.168.7.1"
 	DefaultKeepalive        = 25
 )
@@ -55,15 +56,16 @@ type Config struct {
 	// This bridge's WireGuard key, base64. With Module set it is never written to the file: the file
 	// holds it sealed to a key in the PPA, and it is here only while the bridge runs.
 	PrivateKey       string  `json:"private_key,omitempty"`
-	PublicKey        string  `json:"public_key,omitempty"` // the public half; what the gateway knows this bridge by
-	Module           *Module `json:"module,omitempty"`     // the PPA this configuration belongs to
-	Address          string  `json:"address"`              // this bridge's address in the tunnel, given by the gateway
-	GatewayPublicKey string  `json:"gateway_public_key"`   // base64
-	GatewayEndpoint  string  `json:"gateway_endpoint"`     // host:port (UDP)
-	GatewayAddress   string  `json:"gateway_address"`      // the gateway's address in the tunnel: the only peer allowed in
-	Keepalive        int     `json:"keepalive"`            // seconds; keeps the NAT mapping open
-	Target           string  `json:"target"`               // the PPA's address on its USB network
-	Ports            []int   `json:"ports"`                // TCP ports passed on, same number on both sides
+	PublicKey        string  `json:"public_key,omitempty"`  // the public half; what the gateway knows this bridge by
+	Module           *Module `json:"module,omitempty"`      // the PPA this configuration belongs to
+	Address          string  `json:"address"`               // this bridge's address in the tunnel, given by the gateway
+	GatewayPublicKey string  `json:"gateway_public_key"`    // base64
+	GatewayEndpoint  string  `json:"gateway_endpoint"`      // host:port (UDP)
+	GatewayAddress   string  `json:"gateway_address"`       // the gateway's address in the tunnel: the only peer allowed in
+	GatewayAPI       string  `json:"gateway_api,omitempty"` // where a bridge registers itself, https://host:port
+	Keepalive        int     `json:"keepalive"`             // seconds; keeps the NAT mapping open
+	Target           string  `json:"target"`                // the PPA's address on its USB network
+	Ports            []int   `json:"ports"`                 // TCP ports passed on, same number on both sides
 }
 
 // Module binds a configuration to one PPA: the WireGuard key is sealed (HPKE) to a key that never
@@ -102,6 +104,7 @@ func NewConfig() *Config {
 		GatewayPublicKey: DefaultGatewayPublicKey,
 		GatewayEndpoint:  DefaultGatewayEndpoint,
 		GatewayAddress:   DefaultGatewayAddress,
+		GatewayAPI:       DefaultGatewayAPI,
 		Keepalive:        DefaultKeepalive,
 		Target:           DefaultTarget,
 		Ports:            []int{80, 443},

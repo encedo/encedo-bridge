@@ -5,6 +5,8 @@
 //
 //	encedo-bridge setup -module https://<name>.ence.do [-config file]
 //	                                     bind the bridge to the PPA: a new key, sealed to the module
+//	                                     and register it at the gateway with the module's attestation
+//	encedo-bridge register [-config file] register again (after a refusal, or when the gateway forgot the bridge)
 //	encedo-bridge run [-config file]     run the bridge until interrupted (asks for the PPA's password
 //	                                     when the key is sealed)
 //	encedo-bridge genkey                 a key pair for a configuration written by hand (key in the file)
@@ -60,7 +62,7 @@ func password() ([]byte, error) {
 	return []byte(strings.TrimRight(line, "\r\n")), nil
 }
 
-func setup(path, module string, insecureTLS bool) error {
+func setup(path, module string, insecureTLS, register bool) error {
 	c, err := bridge.ReadConfig(path)
 	if errors.Is(err, os.ErrNotExist) {
 		c, err = bridge.NewConfig(), nil
@@ -77,18 +79,54 @@ func setup(path, module string, insecureTLS bool) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
-	if err := ppa.Setup(ctx, ppa.Dial(module, insecureTLS), module, insecureTLS, pw, c); err != nil {
+	m := ppa.Dial(module, insecureTLS)
+	if err := ppa.Setup(ctx, m, module, insecureTLS, pw, c); err != nil {
 		return err
 	}
+	// Saved before the registration: the key in the module exists now, whatever the gateway says.
 	if err := c.Save(path); err != nil {
 		return err
 	}
 	fmt.Printf("bridge %s set up for %s; the key is sealed to the PPA\n", c.ID, c.Name)
-	fmt.Printf("public key (give it to the gateway): %s\n", c.PublicKey)
-	if c.Address == "" {
-		fmt.Printf("then put the tunnel address the gateway assigns in %s (\"address\")\n", path)
+	fmt.Printf("public key: %s\n", c.PublicKey)
+	if !register {
+		fmt.Printf("not registered: give the public key to the gateway and put the tunnel address it assigns in %s (\"address\")\n", path)
+		return nil
+	}
+	return registered(ctx, m, pw, c, path)
+}
+
+// registered registers the bridge at the gateway and saves what the gateway answered.
+func registered(ctx context.Context, m ppa.Module, pw []byte, c *bridge.Config, path string) error {
+	reg, err := ppa.Register(ctx, m, pw, c, ppa.HTTPPost)
+	if err != nil {
+		return fmt.Errorf("%w\n(the bridge is set up; try again with: encedo-bridge register)", err)
+	}
+	if err := c.Save(path); err != nil {
+		return err
+	}
+	fmt.Printf("registered at the gateway: tunnel address %s, %s\n", reg.Address, reg.State)
+	if reg.State != "active" {
+		fmt.Println("the name starts to work about a minute after the bridge connects (encedo-bridge run)")
 	}
 	return nil
+}
+
+func registerAgain(path string) error {
+	c, err := bridge.ReadConfig(path)
+	if err != nil {
+		return err
+	}
+	if !c.Sealed() {
+		return errors.New("this configuration is not bound to a PPA: run setup first")
+	}
+	pw, err := password()
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	return registered(ctx, ppa.Dial(c.Module.URL, c.Module.InsecureTLS), pw, c, path)
 }
 
 func run(path string) error {
@@ -122,7 +160,7 @@ func run(path string) error {
 func main() {
 	log.SetFlags(log.Ldate | log.Ltime)
 	if len(os.Args) < 2 {
-		fmt.Fprintln(os.Stderr, "usage: encedo-bridge setup -module https://<name>.ence.do [-config bridge.json] | run [-config bridge.json] | genkey")
+		fmt.Fprintln(os.Stderr, "usage: encedo-bridge setup -module https://<name>.ence.do | register | run | genkey   (each takes -config bridge.json)")
 		os.Exit(2)
 	}
 	var err error
@@ -134,8 +172,14 @@ func main() {
 		path := fs.String("config", "bridge.json", "configuration file")
 		module := fs.String("module", "", "the PPA's address on this computer, https://<name>.ence.do")
 		insecure := fs.Bool("insecure-tls", false, "do not verify the module's certificate (a test module only)")
+		manual := fs.Bool("no-register", false, "do not register at the gateway (the gateway side is then set up by hand)")
 		fs.Parse(os.Args[2:])
-		err = setup(*path, *module, *insecure)
+		err = setup(*path, *module, *insecure, !*manual)
+	case "register":
+		fs := flag.NewFlagSet("register", flag.ExitOnError)
+		path := fs.String("config", "bridge.json", "configuration file")
+		fs.Parse(os.Args[2:])
+		err = registerAgain(*path)
 	case "run":
 		fs := flag.NewFlagSet("run", flag.ExitOnError)
 		path := fs.String("config", "bridge.json", "configuration file")

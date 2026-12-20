@@ -7,6 +7,7 @@
 package ppa
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -15,6 +16,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -31,6 +35,7 @@ type Module interface {
 	HpkeSeal(ctx context.Context, token, kid string, msg []byte, opts hem.HpkeOpts) (*hem.HpkeSealed, error)
 	HpkeOpen(ctx context.Context, token, kid string, enc, ct []byte, opts hem.HpkeOpts) ([]byte, error)
 	Attest(ctx context.Context, token string, opts hem.AttestOpts) (string, error)
+	GetAttestation(ctx context.Context, token string, nonce []byte) (hem.DeviceAttestation, error)
 	GetStatus(ctx context.Context) (map[string]interface{}, error)
 }
 
@@ -239,4 +244,93 @@ func wipe(b []byte) {
 	for i := range b {
 		b[i] = 0
 	}
+}
+
+// Registration is what the gateway answers to a bridge that registered.
+type Registration struct {
+	Name             string `json:"name"`
+	Address          string `json:"address"` // this bridge's address in the tunnel
+	State            string `json:"state"`   // "pending" until the gateway has seen the module through the tunnel, then "active"
+	GatewayPublicKey string `json:"gateway_public_key"`
+	GatewayEndpoint  string `json:"gateway_endpoint"`
+	GatewayAddress   string `json:"gateway_address"`
+	Error            string `json:"error"`
+}
+
+// Post sends a registration request to the gateway. HTTPPost is the real one.
+type Post func(ctx context.Context, url string, body []byte) (status int, reply []byte, err error)
+
+// HTTPPost posts JSON over HTTPS with the system's trust: the gateway's own certificate says who it is.
+func HTTPPost(ctx context.Context, url string, body []byte) (int, []byte, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
+	if err != nil {
+		return 0, nil, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := (&http.Client{Timeout: 30 * time.Second}).Do(req)
+	if err != nil {
+		return 0, nil, err
+	}
+	defer resp.Body.Close()
+	reply, err := io.ReadAll(io.LimitReader(resp.Body, 1<<16))
+	return resp.StatusCode, reply, err
+}
+
+// Register registers the bridge at the gateway with the module's attestation, and puts the tunnel
+// address and the gateway's own settings the gateway answers with in the configuration.
+//
+// The attestation is signed by the module's device key and says: this is a genuine module, this is
+// its name and bridge mode is on, this is the certificate it serves, and - through the nonce - this
+// is the WireGuard key its owner, logged in, asked to register. The gateway needs nothing else, and
+// nobody without a login to the module can register a bridge for its name.
+//
+// The name starts to work once the bridge is connected and the gateway has seen the module through
+// the tunnel (within about a minute).
+func Register(ctx context.Context, m Module, password []byte, c *bridge.Config, post Post) (Registration, error) {
+	var reg Registration
+	mod := c.Module
+	if mod == nil {
+		return reg, errors.New("this configuration is not bound to a PPA: set the bridge up first")
+	}
+	api, err := url.Parse(c.GatewayAPI)
+	if err != nil || api.Scheme != "https" || api.Hostname() == "" {
+		return reg, errors.New("gateway_api: not an https address")
+	}
+	pubRaw, err := base64.StdEncoding.DecodeString(c.PublicKey)
+	if err != nil || len(pubRaw) != 32 {
+		return reg, errors.New("public_key: not a WireGuard key")
+	}
+	token, err := login(ctx, m, password, "keymgmt:use:"+mod.KID)
+	if err != nil {
+		return reg, fmt.Errorf("login to the module: %w", err)
+	}
+	nonce := sha256.Sum256(pubRaw)
+	jwt, err := m.Attest(ctx, token, hem.AttestOpts{
+		Nonce: nonce[:], Aud: api.Hostname(), Scope: []string{"host", "device", "key"}, KID: mod.KID,
+	})
+	if err != nil {
+		return reg, fmt.Errorf("the module gave no attestation: %w", err)
+	}
+	request := map[string]string{"attestation": jwt, "public_key": c.PublicKey}
+	// The device certificate lets the verifier check a module it has no record of yet.
+	if dev, err := m.GetAttestation(ctx, token, nil); err == nil && len(dev.Crt) > 0 {
+		request["crt"] = base64.StdEncoding.EncodeToString(dev.Crt)
+	}
+	body, _ := json.Marshal(request)
+	status, reply, err := post(ctx, strings.TrimRight(c.GatewayAPI, "/")+"/bridge/register", body)
+	if err != nil {
+		return reg, fmt.Errorf("the gateway did not answer: %w", err)
+	}
+	if json.Unmarshal(reply, &reg) != nil || status != http.StatusOK {
+		why := reg.Error
+		if why == "" {
+			why = fmt.Sprintf("HTTP %d", status)
+		}
+		return reg, fmt.Errorf("the gateway refused the registration: %s", why)
+	}
+	if reg.Name != c.Name || reg.Address == "" || reg.GatewayPublicKey == "" || reg.GatewayEndpoint == "" || reg.GatewayAddress == "" {
+		return reg, errors.New("the gateway's answer is not for this bridge")
+	}
+	c.Address, c.GatewayPublicKey, c.GatewayEndpoint, c.GatewayAddress = reg.Address, reg.GatewayPublicKey, reg.GatewayEndpoint, reg.GatewayAddress
+	return reg, nil
 }

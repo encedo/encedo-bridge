@@ -22,11 +22,13 @@ type Fake struct {
 	Status      map[string]interface{}
 	StatusErr   error
 
-	Keys     map[string]string // kid -> descr
-	sealed   map[string][]byte // kid|info|aad|ct -> message
-	mu       sync.Mutex
-	Checkins int
-	Logins   []string
+	Keys   map[string]string // kid -> descr
+	sealed map[string][]byte // kid|info|aad|ct -> message
+	mu     sync.Mutex
+	// LastAttest is the last attestation request, for a test to look at.
+	LastAttest hem.AttestOpts
+	Checkins   int
+	Logins     []string
 }
 
 // New is a module with the password "pw", named krzysztof.ence.do, with bridge mode on and its clock set.
@@ -78,9 +80,10 @@ func (f *Fake) HpkeOpen(_ context.Context, token, kid string, _, ct []byte, o he
 }
 
 func (f *Fake) Attest(_ context.Context, _ string, o hem.AttestOpts) (string, error) {
-	if len(o.Nonce) != 32 || strings.Join(o.Scope, ",") != "host,device" {
+	if scope := strings.Join(o.Scope, ","); len(o.Nonce) != 32 || (scope != "host,device" && scope != "host,device,key") {
 		return "", fmt.Errorf("attest refused: %+v", o)
 	}
+	f.LastAttest = o
 	bridgeName := ""
 	if f.AllowBridge {
 		bridgeName = `,"bridge":"` + strings.Replace(f.Hostname, ".ence.do", ".go.ence.do", 1) + `"`
@@ -88,6 +91,10 @@ func (f *Fake) Attest(_ context.Context, _ string, o hem.AttestOpts) (string, er
 	e := base64.RawURLEncoding.EncodeToString
 	return e([]byte(`{"alg":"ES256","kid":"`+f.Device+`"}`)) + "." +
 		e([]byte(fmt.Sprintf(`{"aud":%q,"host":{"hostname":%q,"allow_bridge":%v%s}}`, o.Aud, f.Hostname, f.AllowBridge, bridgeName))) + ".sig", nil
+}
+
+func (f *Fake) GetAttestation(_ context.Context, _ string, _ []byte) (hem.DeviceAttestation, error) {
+	return hem.DeviceAttestation{Crt: []byte("device certificate"), Genuine: "s.t.sig"}, nil
 }
 
 func (f *Fake) GetStatus(context.Context) (map[string]interface{}, error) {

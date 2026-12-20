@@ -24,14 +24,14 @@ WireGuard runs inside the program: no driver, no network interface, no administr
 
 1. Enter the PPA's own address (`https://<name>.ence.do`) and press **Protect the key with the PPA**.
    You log in to the PPA once; the bridge's key is then stored sealed to that module.
-2. Give the public key shown there to the gateway and enter the tunnel address the gateway assigns.
+2. The bridge registers itself at the gateway with the module's attestation and gets its tunnel address.
 3. Press **Connect** and log in to the PPA. The program stays in the tray; **Disconnect** or **Quit**
    takes the PPA off the internet.
 
 **Without a desktop** (`encedo-bridge`, for a server or a small router):
 
 ```
-encedo-bridge setup -module https://<name>.ence.do   # binds the bridge to the PPA, prints the public key
+encedo-bridge setup -module https://<name>.ence.do   # binds the bridge to the PPA and registers it at the gateway
 encedo-bridge run                                     # asks for the PPA's password, runs until interrupted
 ```
 
@@ -49,10 +49,18 @@ A configuration written by hand with the key in the file (`encedo-bridge genkey`
 `bridge.example.json`) still works: it needs no login and comes back by itself when the PPA returns,
 but anyone who can read the file has the bridge's key.
 
+## Registration
+
+The gateway takes a bridge on the word of the module, not of the computer: the module signs an
+attestation that says it is a genuine PPA, what its name is, that bridge mode is on, which certificate
+it serves, and which WireGuard key its logged-in owner asked to register. The gateway checks it, opens a
+tunnel address for that key, and turns the name on once it has seen that certificate through the tunnel
+- about a minute after the first Connect. A bridge that is not used for 90 days is forgotten; register
+again with `encedo-bridge register`.
+
 ## Status
 
-Early. It works end to end, but the gateway side is still set up by hand. Next: registration at the
-gateway with the module's attestation, and login with the phone.
+Early. Next: login with the phone.
 
 ## Build
 

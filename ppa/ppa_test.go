@@ -3,6 +3,9 @@ package ppa
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -193,4 +196,50 @@ func TestProbe(t *testing.T) {
 // clone is the same module with what it holds shared: a second view of it that a test then changes.
 func clone(f *ppatest.Fake) *ppatest.Fake {
 	return f.Clone()
+}
+
+func TestRegister(t *testing.T) {
+	ctx := context.Background()
+	f := ppatest.New()
+	c := setup(t, f)
+	c.Address = ""
+	var sent map[string]string
+	var sentURL string
+	answer := `{"name":"krzysztof.go.ence.do","address":"10.255.0.16","state":"pending","gateway_public_key":"GWKEY","gateway_endpoint":"wg2.ence.do:51821","gateway_address":"10.255.0.1"}`
+	status := 200
+	post := func(_ context.Context, url string, body []byte) (int, []byte, error) {
+		sentURL, sent = url, nil
+		json.Unmarshal(body, &sent)
+		return status, []byte(answer), nil
+	}
+	reg, err := Register(ctx, f, []byte("pw"), c, post)
+	if err != nil {
+		t.Fatalf("Register: %v", err)
+	}
+	if sentURL != "https://wg2.ence.do:8080/bridge/register" || sent["public_key"] != c.PublicKey || sent["attestation"] == "" || sent["crt"] == "" {
+		t.Fatalf("sent to %s: %v", sentURL, sent)
+	}
+	// The attestation is for this gateway, binds this WireGuard key and attests the bridge's key in the module.
+	pub, _ := base64.StdEncoding.DecodeString(c.PublicKey)
+	want := sha256.Sum256(pub)
+	if a := f.LastAttest; a.Aud != "wg2.ence.do" || !bytes.Equal(a.Nonce, want[:]) || a.KID != c.Module.KID || strings.Join(a.Scope, ",") != "host,device,key" {
+		t.Fatalf("attestation request: %+v", a)
+	}
+	if reg.State != "pending" || c.Address != "10.255.0.16" || c.GatewayPublicKey != "GWKEY" {
+		t.Fatalf("after the registration: %+v, config address %q key %q", reg, c.Address, c.GatewayPublicKey)
+	}
+
+	// Refused: the gateway's reason is passed on and the configuration is left alone.
+	status, answer = 403, `{"error":"bridge mode is off in the module"}`
+	if _, err := Register(ctx, f, []byte("pw"), c, post); err == nil || !strings.Contains(err.Error(), "bridge mode is off") {
+		t.Fatalf("refused: %v", err)
+	}
+	// An answer for another name is not taken.
+	status, answer = 200, `{"name":"other.go.ence.do","address":"10.255.0.99","state":"pending","gateway_public_key":"K","gateway_endpoint":"e:1","gateway_address":"10.255.0.1"}`
+	if _, err := Register(ctx, f, []byte("pw"), c, post); err == nil || c.Address != "10.255.0.16" {
+		t.Fatalf("an answer for another bridge: err %v, address %q", err, c.Address)
+	}
+	if _, err := Register(ctx, f, []byte("bad"), c, post); err == nil {
+		t.Fatal("registered with a wrong password")
+	}
 }

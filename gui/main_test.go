@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"image/png"
 	"net"
 	"os"
@@ -202,15 +203,18 @@ func TestSealedBridgeNeedsThePPA(t *testing.T) {
 	on(func() {
 		u.dial = func(string, bool) ppa.Module { return module }
 		u.askPassword = func(_ string, then func([]byte)) { asked++; then([]byte(password)) }
-		u.cfg.Address = "10.255.0.2"
-		u.cfg.GatewayEndpoint = "127.0.0.1:9"
+		u.post = func(context.Context, string, []byte) (int, []byte, error) {
+			return 200, []byte(`{"name":"krzysztof.go.ence.do","address":"10.255.0.16","state":"pending","gateway_public_key":"aMWpqlwj9M6zpnfIqqBP7Ff/pi8SsSpHUeyI/li8UEU=","gateway_endpoint":"127.0.0.1:9","gateway_address":"10.255.0.1"}`), nil
+		}
 		u.protect("https://krzysztof.ence.do", false, []byte("pw"))
 	})
 	waitFor(t, "the bridge is set up with the PPA", func() bool { return u.busy == "" && u.cfg.Sealed() })
 	var name, keyRow string
 	on(func() { name, keyRow = u.cfg.Name, u.rows["Key"].Text })
-	if name != "krzysztof.go.ence.do" || keyRow != "sealed to the PPA" {
-		t.Fatalf("after the setup: name %q, key row %q", name, keyRow)
+	var address string
+	on(func() { address = u.cfg.Address })
+	if name != "krzysztof.go.ence.do" || keyRow != "sealed to the PPA" || address != "10.255.0.16" {
+		t.Fatalf("after the setup: name %q, key row %q, tunnel address from the gateway %q", name, keyRow, address)
 	}
 	raw, err := os.ReadFile(u.cfgPath)
 	if err != nil {
