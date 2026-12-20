@@ -113,6 +113,14 @@ func main() {
 		}
 	}
 
+	// Declared before the application exists: every change to the window made off the main
+	// goroutine goes through fyne.Do, and saying so turns the toolkit's old safety net off.
+	app.SetMetadata(fyne.AppMetadata{
+		ID:         appID,
+		Name:       windowTitle,
+		Version:    version,
+		Migrations: map[string]bool{"fyneDo": true},
+	})
 	a := app.NewWithID(appID)
 	a.SetIcon(appIcon)
 	a.Settings().SetTheme(th)
