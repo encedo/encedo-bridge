@@ -1,0 +1,52 @@
+name: Build
+
+# The command-line bridge (no cgo, any target from anywhere) and the window, for Linux, macOS and
+# Windows. The window links a GUI toolkit through cgo, so each one is built on its own kind of machine.
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: ${{ matrix.goos }}-${{ matrix.goarch }}
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { goos: linux,   goarch: amd64, runner: ubuntu-24.04 }
+          - { goos: linux,   goarch: arm64, runner: ubuntu-24.04-arm }
+          - { goos: darwin,  goarch: arm64, runner: macos-latest }
+          - { goos: windows, goarch: amd64, runner: windows-latest }
+          - { goos: windows, goarch: arm64, runner: windows-11-arm }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Window toolkit libraries (Linux)
+        if: matrix.goos == 'linux'
+        run: sudo apt-get update && sudo apt-get install -y gcc libgl1-mesa-dev xorg-dev libxkbcommon-dev
+      - name: Test
+        shell: bash
+        run: |
+          go vet ./... && go test ./...
+          cd gui && go vet . && go test .
+      - name: Build
+        shell: bash
+        run: |
+          ext=""; gui_flags=""
+          if [ "${{ matrix.goos }}" = windows ]; then ext=".exe"; gui_flags="-H=windowsgui"; fi
+          version="$(git describe --tags --always --dirty)"
+          mkdir -p dist
+          CGO_ENABLED=0 go build -trimpath -o "dist/encedo-bridge-${{ matrix.goos }}-${{ matrix.goarch }}${ext}" .
+          (cd gui && go build -trimpath -ldflags "-X main.version=${version} ${gui_flags}" \
+            -o "../dist/encedo-bridge-gui-${{ matrix.goos }}-${{ matrix.goarch }}${ext}" .)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: encedo-bridge-${{ matrix.goos }}-${{ matrix.goarch }}
+          path: dist/

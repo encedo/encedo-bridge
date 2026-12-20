@@ -1,0 +1,374 @@
+// Package bridge keeps a WireGuard tunnel to the Encedo bridge gateway and passes the TCP connections
+// that arrive through it on to a PPA on its USB network address.
+//
+// WireGuard runs in user space with its own network stack: no driver, no network interface, no
+// administrator rights. TLS ends in the PPA: the gateway and this program see ciphertext only.
+package bridge
+
+import (
+	"context"
+	"crypto/ecdh"
+	"crypto/rand"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/netip"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"golang.zx2c4.com/wireguard/conn"
+	"golang.zx2c4.com/wireguard/device"
+	"golang.zx2c4.com/wireguard/tun/netstack"
+)
+
+// How often the PPA is checked. A variable so that the test does not wait.
+var probeEvery = 5 * time.Second
+
+const (
+	probeTimeout = 3 * time.Second
+	dialTimeout  = 5 * time.Second
+	mtu          = 1420
+)
+
+// Defaults of the Encedo bridge gateway.
+const (
+	DefaultGatewayPublicKey = "aMWpqlwj9M6zpnfIqqBP7Ff/pi8SsSpHUeyI/li8UEU="
+	DefaultGatewayEndpoint  = "wg2.ence.do:51821"
+	DefaultGatewayAddress   = "10.255.0.1"
+	DefaultTarget           = "192.168.7.1"
+	DefaultKeepalive        = 25
+)
+
+// Config is the bridge configuration file (JSON).
+type Config struct {
+	Name             string `json:"name,omitempty"`     // the name the PPA answers at through the bridge; shown only
+	PrivateKey       string `json:"private_key"`        // this bridge's WireGuard key, base64
+	Address          string `json:"address"`            // this bridge's address in the tunnel, given by the gateway
+	GatewayPublicKey string `json:"gateway_public_key"` // base64
+	GatewayEndpoint  string `json:"gateway_endpoint"`   // host:port (UDP)
+	GatewayAddress   string `json:"gateway_address"`    // the gateway's address in the tunnel: the only peer allowed in
+	Keepalive        int    `json:"keepalive"`          // seconds; keeps the NAT mapping open
+	Target           string `json:"target"`             // the PPA's address on its USB network
+	Ports            []int  `json:"ports"`              // TCP ports passed on, same number on both sides
+}
+
+// NewConfig is a configuration with the defaults and no key or address.
+func NewConfig() *Config {
+	return &Config{
+		GatewayPublicKey: DefaultGatewayPublicKey,
+		GatewayEndpoint:  DefaultGatewayEndpoint,
+		GatewayAddress:   DefaultGatewayAddress,
+		Keepalive:        DefaultKeepalive,
+		Target:           DefaultTarget,
+		Ports:            []int{80, 443},
+	}
+}
+
+// LoadConfig reads and checks a configuration file. Fields left out take the defaults.
+func LoadConfig(path string) (*Config, error) {
+	c, err := ReadConfig(path)
+	if err != nil {
+		return nil, err
+	}
+	if err := c.Validate(); err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	return c, nil
+}
+
+// ReadConfig reads a configuration file without checking that it is complete.
+func ReadConfig(path string) (*Config, error) {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	c := NewConfig()
+	dec := json.NewDecoder(strings.NewReader(string(raw)))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(c); err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	return c, nil
+}
+
+// Save writes the configuration for its owner only: it holds the private key.
+func (c *Config) Save(path string) error {
+	raw, err := json.MarshalIndent(c, "", "  ")
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".bridge-*.json")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name())
+	if err := tmp.Chmod(0o600); err != nil && !errors.Is(err, errors.ErrUnsupported) {
+		tmp.Close()
+		return err
+	}
+	if _, err := tmp.Write(append(raw, '\n')); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	return os.Rename(tmp.Name(), path)
+}
+
+// Validate says what is wrong with the configuration, naming the field.
+func (c *Config) Validate() error {
+	if _, err := keyHex(c.PrivateKey); err != nil {
+		return fmt.Errorf("private_key: %w", err)
+	}
+	if _, err := keyHex(c.GatewayPublicKey); err != nil {
+		return fmt.Errorf("gateway_public_key: %w", err)
+	}
+	if _, err := netip.ParseAddr(c.Address); err != nil {
+		return fmt.Errorf("address: %w", err)
+	}
+	if _, err := netip.ParseAddr(c.GatewayAddress); err != nil {
+		return fmt.Errorf("gateway_address: %w", err)
+	}
+	if _, err := netip.ParseAddr(c.Target); err != nil {
+		return fmt.Errorf("target: %w", err)
+	}
+	if _, _, err := net.SplitHostPort(c.GatewayEndpoint); err != nil {
+		return fmt.Errorf("gateway_endpoint: %w", err)
+	}
+	if len(c.Ports) == 0 {
+		return errors.New("ports: none given")
+	}
+	for _, p := range c.Ports {
+		if p < 1 || p > 65535 {
+			return fmt.Errorf("ports: %d is not a TCP port", p)
+		}
+	}
+	if c.Keepalive < 0 || c.Keepalive > 65535 {
+		return errors.New("keepalive: out of range")
+	}
+	return nil
+}
+
+// keyHex turns a base64 WireGuard key into the hex form the library's configuration takes.
+func keyHex(b64 string) (string, error) {
+	k, err := base64.StdEncoding.DecodeString(strings.TrimSpace(b64))
+	if err != nil || len(k) != 32 {
+		return "", errors.New("not a 32-byte base64 key")
+	}
+	return hex.EncodeToString(k), nil
+}
+
+// GenerateKey makes a new WireGuard key pair, base64.
+func GenerateKey() (private, public string, err error) {
+	k, err := ecdh.X25519().GenerateKey(rand.Reader)
+	if err != nil {
+		return "", "", err
+	}
+	return base64.StdEncoding.EncodeToString(k.Bytes()), base64.StdEncoding.EncodeToString(k.PublicKey().Bytes()), nil
+}
+
+// PublicKey is the public half of a private key, base64: what the gateway has to be given.
+func PublicKey(private string) (string, error) {
+	raw, err := base64.StdEncoding.DecodeString(strings.TrimSpace(private))
+	if err != nil || len(raw) != 32 {
+		return "", errors.New("not a 32-byte base64 key")
+	}
+	k, err := ecdh.X25519().NewPrivateKey(raw)
+	if err != nil {
+		return "", err
+	}
+	return base64.StdEncoding.EncodeToString(k.PublicKey().Bytes()), nil
+}
+
+// State is what the bridge is doing.
+type State int
+
+const (
+	Stopped   State = iota // not running
+	Waiting                // running, the PPA does not answer: the tunnel is down
+	Connected              // the PPA answers and the tunnel is up
+)
+
+func (s State) String() string {
+	switch s {
+	case Waiting:
+		return "waiting for the PPA"
+	case Connected:
+		return "connected"
+	}
+	return "stopped"
+}
+
+// Stats counts the connections passed on to the PPA.
+type Stats struct {
+	Active atomic.Int64 // open now
+	Total  atomic.Int64 // since the bridge started
+}
+
+// Options are the ways a caller follows a running bridge. All are optional.
+type Options struct {
+	OnState func(State)                      // called on every change, from the bridge's goroutine
+	Logf    func(format string, args ...any) // one line per event
+	Stats   *Stats
+}
+
+func (o *Options) state(s State) {
+	if o.OnState != nil {
+		o.OnState(s)
+	}
+}
+
+func (o *Options) logf(format string, args ...any) {
+	if o.Logf != nil {
+		o.Logf(format, args...)
+	}
+}
+
+// probePort is the port whose answer says that the PPA is there: HTTPS when it is passed on.
+func (c *Config) probePort() int {
+	for _, p := range c.Ports {
+		if p == 443 {
+			return p
+		}
+	}
+	return c.Ports[0]
+}
+
+func targetAlive(c *Config) bool {
+	conn, err := net.DialTimeout("tcp", net.JoinHostPort(c.Target, strconv.Itoa(c.probePort())), probeTimeout)
+	if err != nil {
+		return false
+	}
+	conn.Close()
+	return true
+}
+
+// peerConf is the tunnel configuration. The gateway's name is looked up each time the tunnel comes up.
+func peerConf(c *Config) (string, error) {
+	priv, _ := keyHex(c.PrivateKey)
+	pub, _ := keyHex(c.GatewayPublicKey)
+	ep, err := net.ResolveUDPAddr("udp", c.GatewayEndpoint)
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("private_key=%s\npublic_key=%s\nendpoint=%s\nreplace_allowed_ips=true\nallowed_ip=%s/32\npersistent_keepalive_interval=%d\n",
+		priv, pub, ep.String(), c.GatewayAddress, c.Keepalive), nil
+}
+
+// forward passes one connection from the tunnel on to the PPA, both directions, until either side ends.
+func forward(in net.Conn, c *Config, port int, o *Options) {
+	defer in.Close()
+	out, err := net.DialTimeout("tcp", net.JoinHostPort(c.Target, strconv.Itoa(port)), dialTimeout)
+	if err != nil {
+		o.logf("port %d: the PPA did not take the connection: %v", port, err)
+		return
+	}
+	defer out.Close()
+	if o.Stats != nil {
+		o.Stats.Total.Add(1)
+		o.Stats.Active.Add(1)
+		defer o.Stats.Active.Add(-1)
+	}
+	var wg sync.WaitGroup
+	pipe := func(dst, src net.Conn) {
+		defer wg.Done()
+		io.Copy(dst, src)
+		// One direction is done: tell the other side, keep the opposite direction open.
+		if cw, ok := dst.(interface{ CloseWrite() error }); ok {
+			cw.CloseWrite()
+		} else {
+			dst.Close()
+		}
+	}
+	wg.Add(2)
+	go pipe(out, in)
+	go pipe(in, out)
+	wg.Wait()
+}
+
+// Run runs the bridge until ctx ends. The configuration must have passed Validate.
+func Run(ctx context.Context, c *Config, o Options) error {
+	tun, tnet, err := netstack.CreateNetTUN([]netip.Addr{netip.MustParseAddr(c.Address)}, nil, mtu)
+	if err != nil {
+		return err
+	}
+	dev := device.NewDevice(tun, conn.NewDefaultBind(), device.NewLogger(device.LogLevelError, "wireguard: "))
+	defer dev.Close()
+	defer o.state(Stopped)
+
+	for _, port := range c.Ports {
+		ln, err := tnet.ListenTCP(&net.TCPAddr{Port: port})
+		if err != nil {
+			return fmt.Errorf("port %d: %w", port, err)
+		}
+		defer ln.Close()
+		go func(port int) {
+			for {
+				in, err := ln.Accept()
+				if err != nil {
+					return
+				}
+				go forward(in, c, port, &o)
+			}
+		}(port)
+	}
+
+	o.logf("bridge %s -> PPA %s, ports %v, gateway %s", c.Address, c.Target, c.Ports, c.GatewayEndpoint)
+
+	// The tunnel is up only while the PPA answers: without it the gateway closes connections at once.
+	up := false
+	waiting := false
+	tick := time.NewTicker(probeEvery)
+	defer tick.Stop()
+	for {
+		alive := targetAlive(c)
+		switch {
+		case alive && !up:
+			conf, err := peerConf(c)
+			if err == nil {
+				err = dev.IpcSet(conf)
+			}
+			if err == nil {
+				err = dev.Up()
+			}
+			if err != nil {
+				o.logf("tunnel not started, trying again: %v", err)
+				break
+			}
+			up = true
+			o.logf("connected: the PPA answers, the tunnel is up")
+			o.state(Connected)
+		case !alive && up:
+			dev.Down()
+			up = false
+			o.logf("disconnected: the PPA at %s does not answer", c.Target)
+			o.state(Waiting)
+		case !alive && !up && !waiting:
+			o.logf("waiting for the PPA at %s", c.Target)
+			o.state(Waiting)
+		}
+		waiting = !alive
+		select {
+		case <-ctx.Done():
+			if up {
+				dev.Down()
+			}
+			o.logf("stopped")
+			return nil
+		case <-tick.C:
+		}
+	}
+}

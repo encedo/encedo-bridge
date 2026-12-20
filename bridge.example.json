@@ -1,0 +1,10 @@
+{
+  "private_key": "<output of: encedo-bridge genkey>",
+  "address": "10.255.0.2",
+  "gateway_public_key": "aMWpqlwj9M6zpnfIqqBP7Ff/pi8SsSpHUeyI/li8UEU=",
+  "gateway_endpoint": "wg2.ence.do:51821",
+  "gateway_address": "10.255.0.1",
+  "keepalive": 25,
+  "target": "192.168.7.1",
+  "ports": [80, 443]
+}
