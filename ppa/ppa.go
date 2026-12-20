@@ -261,6 +261,18 @@ func wipe(b []byte) {
 	}
 }
 
+// sealKeyType picks the key type out of what the module says of a key: a list such as
+// "ATT,PKEY,PQC,HPKE,MLKEM768". The key the bridge makes is KeyType.
+func sealKeyType(listed string) string {
+	for _, t := range strings.Split(listed, ",") {
+		switch t = strings.ToUpper(strings.TrimSpace(t)); t {
+		case "SECP256R1", "SECP384R1", "SECP521R1", "CURVE25519", "CURVE448", "MLKEM512", "MLKEM768", "MLKEM1024":
+			return t
+		}
+	}
+	return KeyType
+}
+
 var challengeID = regexp.MustCompile(`^[0-9a-f]{32}$`)
 
 // Registration is what the gateway answers to a bridge that registered.
@@ -272,6 +284,9 @@ type Registration struct {
 	GatewayEndpoint  string `json:"gateway_endpoint"`
 	GatewayAddress   string `json:"gateway_address"`
 	Error            string `json:"error"`
+	// Proof: the registration answered a challenge of the attestation service, with the module's
+	// proof that it holds the key sealing the bridge's key; false: the gateway's own challenge.
+	Proof bool `json:"-"`
 }
 
 // Post sends a registration request to the gateway. HTTPPost is the real one.
@@ -328,8 +343,8 @@ func Register(ctx context.Context, m Module, password []byte, c *bridge.Config, 
 	// otherwise, or when the service gives none, the gateway makes the challenge itself.
 	base := strings.TrimRight(c.GatewayAPI, "/")
 	want := map[string]string{"public_key": c.PublicKey}
-	if key, err := m.GetPubKey(ctx, token, mod.KID); err == nil && len(key.PubKey) > 0 && key.Type != "" {
-		want["kid"], want["key_type"], want["pubkey"] = mod.KID, key.Type, base64.StdEncoding.EncodeToString(key.PubKey)
+	if key, err := m.GetPubKey(ctx, token, mod.KID); err == nil && len(key.PubKey) > 0 {
+		want["kid"], want["key_type"], want["pubkey"] = mod.KID, sealKeyType(key.Type), base64.StdEncoding.EncodeToString(key.PubKey)
 	}
 	ask, _ := json.Marshal(want)
 	status, reply, err := post(ctx, base+"/bridge/challenge", ask)
@@ -367,6 +382,7 @@ func Register(ctx context.Context, m Module, password []byte, c *bridge.Config, 
 		}
 		opts.Nonce, opts.Pop = nonce, &hem.AttestPop{Enc: enc}
 		request["challenge"] = given.Challenge
+		reg.Proof = true
 	} else {
 		challenge, cerr := base64.StdEncoding.DecodeString(given.Challenge)
 		if cerr != nil || len(challenge) != 32 {
@@ -390,7 +406,9 @@ func Register(ctx context.Context, m Module, password []byte, c *bridge.Config, 
 	if err != nil {
 		return reg, fmt.Errorf("the gateway did not answer: %w", err)
 	}
-	if json.Unmarshal(reply, &reg) != nil || status != http.StatusOK {
+	proof := reg.Proof
+	err = json.Unmarshal(reply, &reg)
+	if reg.Proof = proof; err != nil || status != http.StatusOK {
 		why := reg.Error
 		if why == "" {
 			why = fmt.Sprintf("HTTP %d", status)

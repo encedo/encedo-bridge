@@ -105,7 +105,11 @@ func registered(ctx context.Context, m ppa.Module, pw []byte, c *bridge.Config, 
 	if err := c.Save(path); err != nil {
 		return err
 	}
-	fmt.Printf("registered at the gateway: tunnel address %s, %s\n", reg.Address, reg.State)
+	how := "the gateway's own challenge"
+	if reg.Proof {
+		how = "challenge of the attestation service, key in the module proven"
+	}
+	fmt.Printf("registered at the gateway: tunnel address %s, %s (%s)\n", reg.Address, reg.State, how)
 	if reg.State != "active" {
 		fmt.Println("the name starts to work about a minute after the bridge connects (encedo-bridge run)")
 	}

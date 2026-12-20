@@ -85,7 +85,7 @@ func (f *Fake) GetPubKey(_ context.Context, _, kid string) (hem.PubKeyInfo, erro
 	if _, ok := f.Keys[kid]; !ok || f.NoPubKey {
 		return hem.PubKeyInfo{}, &hem.HemError{Message: "HTTP 406", Status: 406}
 	}
-	return hem.PubKeyInfo{PubKey: []byte("public key of " + kid), Type: "MLKEM768"}, nil
+	return hem.PubKeyInfo{PubKey: []byte("public key of " + kid), Type: "ATT,PKEY,PQC,HPKE,MLKEM768"}, nil
 }
 
 func (f *Fake) Attest(_ context.Context, _ string, o hem.AttestOpts) (string, error) {

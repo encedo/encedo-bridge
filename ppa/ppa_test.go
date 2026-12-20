@@ -285,8 +285,8 @@ func TestRegisterServiceChallenge(t *testing.T) {
 		json.Unmarshal(body, &sent)
 		return 200, []byte(`{"name":"krzysztof.go.ence.do","address":"10.255.0.16","state":"pending","gateway_public_key":"GWKEY","gateway_endpoint":"wg2.ence.do:51821","gateway_address":"10.255.0.1"}`), nil
 	}
-	if _, err := Register(ctx, f, []byte("pw"), c, post); err != nil {
-		t.Fatalf("Register: %v", err)
+	if reg, err := Register(ctx, f, []byte("pw"), c, post); err != nil || !reg.Proof {
+		t.Fatalf("Register: %v, proof %v", err, reg.Proof)
 	}
 	if asked["public_key"] != c.PublicKey || asked["kid"] != kid || asked["key_type"] != "MLKEM768" || asked["pubkey"] == "" {
 		t.Fatalf("challenge asked with: %v", asked)
