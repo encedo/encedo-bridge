@@ -28,6 +28,7 @@ import (
 	"fyne.io/fyne/v2/widget"
 
 	"github.com/encedo/encedo-bridge/bridge"
+	"github.com/encedo/encedo-bridge/ppa"
 )
 
 const (
@@ -59,6 +60,12 @@ type ui struct {
 	do func(func())
 	// work counts bridge goroutines that may still touch the window.
 	work sync.WaitGroup
+
+	// dial reaches the module; askPassword asks the person for its password. Both are fields so
+	// that a test can stand in for the PPA and for the person.
+	dial        func(url string, insecureTLS bool) ppa.Module
+	askPassword func(title string, then func(password []byte))
+	busy        string // what is being done with the PPA right now, "" when nothing
 
 	// The bridge. cancel is nil while it is not running; done closes when it has stopped.
 	mu     sync.Mutex
@@ -132,6 +139,8 @@ func main() {
 	a.Settings().SetTheme(th)
 
 	u := &ui{app: a, cfgPath: *configPath, rows: map[string]*widget.Label{}, do: fyne.Do}
+	u.dial = func(url string, insecureTLS bool) ppa.Module { return ppa.Dial(url, insecureTLS) }
+	u.askPassword = u.passwordDialog
 	u.win = a.NewWindow(windowTitle)
 	u.build()
 	u.setupTray()
@@ -204,7 +213,7 @@ func (u *ui) running() bool {
 }
 
 func (u *ui) connect() {
-	if u.running() {
+	if u.running() || u.busy != "" {
 		return
 	}
 	if p := u.configProblem(); p != "" {
@@ -212,7 +221,84 @@ func (u *ui) connect() {
 		u.render()
 		return
 	}
+	if u.cfg.Sealed() {
+		// The key is in the file only sealed: the PPA opens it for whoever logs in.
+		u.askPassword("Log in to the PPA to unlock the bridge", u.unlock)
+		return
+	}
+	u.start(*u.cfg, nil)
+}
+
+// unlock logs in to the PPA, has it open the bridge's key and starts the bridge with it. The key
+// goes to the bridge and nowhere else; the bridge then lives only as long as the PPA answers.
+func (u *ui) unlock(password []byte) {
 	cfg := *u.cfg
+	u.setBusy("Logging in to the PPA")
+	u.work.Add(1)
+	go func() {
+		defer u.work.Done()
+		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+		defer cancel()
+		m := u.dial(cfg.Module.URL, cfg.Module.InsecureTLS)
+		private, err := ppa.Unlock(ctx, m, password, &cfg)
+		wipe(password)
+		u.do(func() {
+			u.setBusy("")
+			if err != nil {
+				u.logf("not connected: %v", err)
+				return
+			}
+			cfg.PrivateKey = private
+			u.start(cfg, ppa.Probe(m))
+		})
+	}()
+}
+
+// protect binds the configuration to the PPA at url: a new key, sealed to the module.
+func (u *ui) protect(url string, insecureTLS bool, password []byte) {
+	cfg := *u.cfg
+	u.setBusy("Setting the bridge up with the PPA")
+	u.work.Add(1)
+	go func() {
+		defer u.work.Done()
+		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+		defer cancel()
+		err := ppa.Setup(ctx, u.dial(url, insecureTLS), url, insecureTLS, password, &cfg)
+		wipe(password)
+		if err == nil {
+			err = cfg.Save(u.cfgPath)
+		}
+		u.do(func() {
+			u.setBusy("")
+			if err != nil {
+				u.logf("not set up: %v", err)
+				return
+			}
+			u.cfg = &cfg
+			u.logf("the bridge's key is now sealed to the PPA, for %s", cfg.Name)
+			u.logf("it is a new key: the gateway needs the new public key (Settings)")
+			u.render()
+		})
+	}()
+}
+
+func (u *ui) setBusy(what string) {
+	u.busy = what
+	if what != "" {
+		u.logf("%s", strings.ToLower(what[:1])+what[1:])
+	}
+	u.render()
+}
+
+func wipe(b []byte) {
+	for i := range b {
+		b[i] = 0
+	}
+}
+
+// start runs the bridge with a configuration that holds its key. probe, when given, is the watch
+// on the PPA that ends the bridge.
+func (u *ui) start(cfg bridge.Config, probe func(context.Context) error) {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	stats := &bridge.Stats{}
@@ -232,14 +318,16 @@ func (u *ui) connect() {
 			},
 			Logf:  func(f string, args ...any) { u.do(func() { u.logf(f, args...) }) },
 			Stats: stats,
+			Probe: probe,
 		})
+		cfg.PrivateKey = ""
 		cancel()
 		u.mu.Lock()
 		u.cancel, u.done = nil, nil
 		u.mu.Unlock()
 		close(done)
 		u.do(func() {
-			if err != nil {
+			if err != nil && !errors.Is(err, ppa.ErrGone) && !errors.Is(err, ppa.ErrRestarted) {
 				u.logf("the bridge stopped: %v", err)
 			}
 			u.setState(bridge.Stopped)
@@ -314,7 +402,7 @@ func (u *ui) build() {
 	)
 
 	form := widget.NewForm()
-	for _, name := range []string{"PPA", "Tunnel address", "Gateway", "Connections"} {
+	for _, name := range []string{"PPA", "Tunnel address", "Gateway", "Key", "Connections"} {
 		l := widget.NewLabel("")
 		l.Truncation = fyne.TextTruncateEllipsis
 		u.rows[name] = l
@@ -348,6 +436,9 @@ func (u *ui) render() {
 	running := u.running()
 	problem := u.configProblem()
 	switch {
+	case u.busy != "":
+		pal = theme.Color(theme.ColorNameWarning)
+		headline, detail = u.busy, "Talking to the PPA."
 	case u.state == bridge.Connected:
 		pal = theme.Color(theme.ColorNamePrimary)
 		headline, detail = "Connected", "The PPA is reachable from the internet through the bridge."
@@ -383,23 +474,32 @@ func (u *ui) render() {
 	} else {
 		u.action.SetText("Connect")
 		u.action.Importance = widget.HighImportance
-		if problem != "" {
+		if problem != "" || u.busy != "" {
 			u.action.Disable()
 		} else {
 			u.action.Enable()
 		}
-		u.settings.Enable()
+		if u.busy != "" {
+			u.settings.Disable()
+		} else {
+			u.settings.Enable()
+		}
 	}
 	u.action.Refresh()
 
 	u.rows["PPA"].SetText(u.cfg.Target)
 	u.rows["Tunnel address"].SetText(orDash(u.cfg.Address))
 	u.rows["Gateway"].SetText(u.cfg.GatewayEndpoint)
+	if u.cfg.Sealed() {
+		u.rows["Key"].SetText("sealed to the PPA")
+	} else {
+		u.rows["Key"].SetText("in the file, not protected")
+	}
 	u.renderLive()
 
 	if u.trayMenu != nil {
 		u.trayStatus.Label = headline
-		u.trayConnect.Disabled = running || problem != ""
+		u.trayConnect.Disabled = running || problem != "" || u.busy != ""
 		u.trayDisconnect.Disabled = !running
 		u.trayMenu.Refresh()
 	}
@@ -484,9 +584,9 @@ func (u *ui) setupTray() {
 // ---- settings ----
 
 func (u *ui) showSettings() {
-	public, err := bridge.PublicKey(u.cfg.PrivateKey)
-	if err != nil {
-		public = ""
+	public := u.cfg.PublicKey
+	if !u.cfg.Sealed() {
+		public, _ = bridge.PublicKey(u.cfg.PrivateKey)
 	}
 	pub := widget.NewEntry()
 	pub.SetText(public)
@@ -506,6 +606,32 @@ func (u *ui) showSettings() {
 	gwKey := widget.NewEntry()
 	gwKey.SetText(u.cfg.GatewayPublicKey)
 
+	// Binding the bridge to the PPA: the key leaves the file and stays sealed to the module.
+	moduleURL := widget.NewEntry()
+	moduleURL.SetPlaceHolder("https://yourname.ence.do")
+	testModule := widget.NewCheck("Test module: do not verify its certificate", nil)
+	if m := u.cfg.Module; m != nil {
+		moduleURL.SetText(m.URL)
+		testModule.SetChecked(m.InsecureTLS)
+	} else if strings.HasSuffix(u.cfg.Name, ".go.ence.do") {
+		moduleURL.SetText("https://" + strings.TrimSuffix(u.cfg.Name, ".go.ence.do") + ".ence.do")
+	}
+	var d *dialog.ConfirmDialog
+	protectLabel := "Protect the key with the PPA…"
+	if u.cfg.Sealed() {
+		protectLabel = "Set up again with the PPA…"
+	}
+	protect := widget.NewButton(protectLabel, func() {
+		target := strings.TrimRight(strings.TrimSpace(moduleURL.Text), "/")
+		if !strings.HasPrefix(target, "https://") || len(target) < len("https://a.b") {
+			dialog.ShowError(errors.New("the module address is https://<name>.ence.do"), u.win)
+			return
+		}
+		insecure := testModule.Checked
+		d.Hide()
+		u.askPassword("Log in to the PPA to set the bridge up", func(password []byte) { u.protect(target, insecure, password) })
+	})
+
 	form := widget.NewForm(
 		widget.NewFormItem("Public key", container.NewBorder(nil, nil, nil, copyKey, pub)),
 		widget.NewFormItem("Name", name),
@@ -517,7 +643,8 @@ func (u *ui) showSettings() {
 	note := widget.NewLabel("The gateway needs the public key; it assigns the tunnel address.")
 	note.Wrapping = fyne.TextWrapWord
 
-	d := dialog.NewCustomConfirm("Settings", "Save", "Cancel", container.NewVBox(note, form), func(save bool) {
+	module := container.NewVBox(widget.NewSeparator(), widget.NewForm(widget.NewFormItem("Module", moduleURL)), testModule, protect)
+	d = dialog.NewCustomConfirm("Settings", "Save", "Cancel", container.NewVBox(note, form, module), func(save bool) {
 		if !save {
 			return
 		}
@@ -547,6 +674,23 @@ func (u *ui) showSettings() {
 		u.logf("settings saved")
 		u.render()
 	}, u.win)
-	d.Resize(fyne.NewSize(420, 380))
+	d.Resize(fyne.NewSize(420, 500))
 	d.Show()
+}
+
+// passwordDialog asks for the PPA's password. Cancel does nothing: then is not called.
+func (u *ui) passwordDialog(title string, then func(password []byte)) {
+	u.present()
+	entry := widget.NewPasswordEntry()
+	d := dialog.NewForm(title, "Log in", "Cancel", []*widget.FormItem{widget.NewFormItem("Password", entry)}, func(ok bool) {
+		if !ok || entry.Text == "" {
+			return
+		}
+		password := []byte(entry.Text)
+		entry.SetText("")
+		then(password)
+	}, u.win)
+	d.Resize(fyne.NewSize(380, 160))
+	d.Show()
+	u.win.Canvas().Focus(entry)
 }

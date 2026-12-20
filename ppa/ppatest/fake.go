@@ -1,0 +1,111 @@
+// Package ppatest is a stand-in PPA for tests of the bridge and its window.
+package ppatest
+
+import (
+	"context"
+	"encoding/base64"
+	"fmt"
+	"strings"
+	"sync"
+
+	hem "github.com/encedo/hem-sdk-go"
+)
+
+// Fake stands in for a PPA in tests: it keeps what was sealed and opens it only for the same key,
+// info and additional data, as HPKE does.
+type Fake struct {
+	Password    string
+	Device      string
+	Hostname    string
+	AllowBridge bool
+	ClockSet    bool
+	Status      map[string]interface{}
+	StatusErr   error
+
+	Keys     map[string]string // kid -> descr
+	sealed   map[string][]byte // kid|info|aad|ct -> message
+	mu       sync.Mutex
+	Checkins int
+	Logins   []string
+}
+
+// New is a module with the password "pw", named krzysztof.ence.do, with bridge mode on and its clock set.
+func New() *Fake {
+	return &Fake{Password: "pw", Device: "16019ba7c75d920e498f12a5b77ea950d1ca2904", Hostname: "krzysztof.ence.do",
+		AllowBridge: true, ClockSet: true, Keys: map[string]string{}, sealed: map[string][]byte{}}
+}
+
+func (f *Fake) Checkin(context.Context) error { f.Checkins++; f.ClockSet = true; return nil }
+
+func (f *Fake) AuthPassword(_ context.Context, password []byte, scope string, _ int) (string, error) {
+	if !f.ClockSet {
+		return "", &hem.HemError{Message: "HTTP 403", Status: 403}
+	}
+	if string(password) != f.Password {
+		return "", &hem.HemError{Message: "HTTP 401", Status: 401}
+	}
+	f.Logins = append(f.Logins, scope)
+	return "token:" + scope, nil
+}
+
+func (f *Fake) CreateKey(_ context.Context, token, _, keyType string, descr []byte, mode string) (string, error) {
+	if token != "token:keymgmt:gen" || keyType != "MLKEM768" || mode != "HPKE" {
+		return "", fmt.Errorf("create refused: %s %s %s", token, keyType, mode)
+	}
+	kid := fmt.Sprintf("%032x", len(f.Keys)+1)
+	f.Keys[kid] = string(descr)
+	return kid, nil
+}
+
+func (f *Fake) HpkeSeal(_ context.Context, token, kid string, msg []byte, o hem.HpkeOpts) (*hem.HpkeSealed, error) {
+	if token != "token:keymgmt:use:"+kid {
+		return nil, &hem.HemError{Message: "HTTP 403", Status: 403}
+	}
+	ct := []byte(fmt.Sprintf("ct-%d", len(f.sealed)))
+	f.sealed[kid+"|"+string(o.Info)+"|"+string(o.AAD)+"|"+string(ct)] = append([]byte(nil), msg...)
+	return &hem.HpkeSealed{Enc: []byte("enc"), Ct: ct}, nil
+}
+
+func (f *Fake) HpkeOpen(_ context.Context, token, kid string, _, ct []byte, o hem.HpkeOpts) ([]byte, error) {
+	if token != "token:keymgmt:use:"+kid {
+		return nil, &hem.HemError{Message: "HTTP 403", Status: 403}
+	}
+	msg, ok := f.sealed[kid+"|"+string(o.Info)+"|"+string(o.AAD)+"|"+string(ct)]
+	if !ok {
+		return nil, &hem.HemError{Message: "HTTP 406", Status: 406}
+	}
+	return append([]byte(nil), msg...), nil
+}
+
+func (f *Fake) Attest(_ context.Context, _ string, o hem.AttestOpts) (string, error) {
+	if len(o.Nonce) != 32 || strings.Join(o.Scope, ",") != "host,device" {
+		return "", fmt.Errorf("attest refused: %+v", o)
+	}
+	bridgeName := ""
+	if f.AllowBridge {
+		bridgeName = `,"bridge":"` + strings.Replace(f.Hostname, ".ence.do", ".go.ence.do", 1) + `"`
+	}
+	e := base64.RawURLEncoding.EncodeToString
+	return e([]byte(`{"alg":"ES256","kid":"`+f.Device+`"}`)) + "." +
+		e([]byte(fmt.Sprintf(`{"aud":%q,"host":{"hostname":%q,"allow_bridge":%v%s}}`, o.Aud, f.Hostname, f.AllowBridge, bridgeName))) + ".sig", nil
+}
+
+func (f *Fake) GetStatus(context.Context) (map[string]interface{}, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.Status, f.StatusErr
+}
+
+// SetStatus changes what the module answers to a status request; safe while a bridge is watching it.
+func (f *Fake) SetStatus(status map[string]interface{}, err error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.Status, f.StatusErr = status, err
+}
+
+// Clone is a second module holding the same keys and sealed messages, for a test that then
+// changes who it says it is.
+func (f *Fake) Clone() *Fake {
+	return &Fake{Password: f.Password, Device: f.Device, Hostname: f.Hostname, AllowBridge: f.AllowBridge, ClockSet: f.ClockSet,
+		Status: f.Status, StatusErr: f.StatusErr, Keys: f.Keys, sealed: f.sealed}
+}

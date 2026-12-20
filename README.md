@@ -20,27 +20,39 @@ WireGuard runs inside the program: no driver, no network interface, no administr
 
 ## Use
 
-**With a window** (`encedo-bridge-gui`): start it, open **Settings**, give the public key shown there to
-the gateway, enter the tunnel address the gateway assigns, and press **Connect**. The program stays in
-the tray; **Disconnect** or **Quit** takes the PPA off the internet.
+**With a window** (`encedo-bridge-gui`): start it and open **Settings**.
+
+1. Enter the PPA's own address (`https://<name>.ence.do`) and press **Protect the key with the PPA**.
+   You log in to the PPA once; the bridge's key is then stored sealed to that module.
+2. Give the public key shown there to the gateway and enter the tunnel address the gateway assigns.
+3. Press **Connect** and log in to the PPA. The program stays in the tray; **Disconnect** or **Quit**
+   takes the PPA off the internet.
 
 **Without a desktop** (`encedo-bridge`, for a server or a small router):
 
 ```
-encedo-bridge genkey                    # a key pair; the public key goes to the gateway
-encedo-bridge run -config bridge.json   # runs until interrupted
+encedo-bridge setup -module https://<name>.ence.do   # binds the bridge to the PPA, prints the public key
+encedo-bridge run                                     # asks for the PPA's password, runs until interrupted
 ```
 
-`bridge.example.json` shows the configuration file. It holds the private key: keep it readable by its
-owner only.
+## How the key is kept
 
-While it runs, the bridge checks every 5 seconds that the PPA answers. Unplug the PPA and the tunnel
-goes down; plug it back and it comes up again by itself.
+The bridge's WireGuard key is not on the disk in the clear. It is sealed (HPKE, ML-KEM-768) to a key
+that is made in the PPA and never leaves it, together with the bridge's identifier, its name and the
+module's identity. So the configuration file works only with that PPA, for that name, after a login to
+the module; change any of them and the key does not open.
+
+While it runs, the bridge reads the module's status every 5 seconds. If the PPA is unplugged or
+restarts, the bridge stops and forgets the key; plug it back and log in again.
+
+A configuration written by hand with the key in the file (`encedo-bridge genkey`,
+`bridge.example.json`) still works: it needs no login and comes back by itself when the PPA returns,
+but anyone who can read the file has the bridge's key.
 
 ## Status
 
-Early. It works end to end, but the gateway side is still set up by hand. Next: registration with the
-module's attestation, and a bridge key that only the PPA can unlock.
+Early. It works end to end, but the gateway side is still set up by hand. Next: registration at the
+gateway with the module's attestation, and login with the phone.
 
 ## Build
 

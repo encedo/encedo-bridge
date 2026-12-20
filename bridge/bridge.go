@@ -50,16 +50,51 @@ const (
 
 // Config is the bridge configuration file (JSON).
 type Config struct {
-	Name             string `json:"name,omitempty"`     // the name the PPA answers at through the bridge; shown only
-	PrivateKey       string `json:"private_key"`        // this bridge's WireGuard key, base64
-	Address          string `json:"address"`            // this bridge's address in the tunnel, given by the gateway
-	GatewayPublicKey string `json:"gateway_public_key"` // base64
-	GatewayEndpoint  string `json:"gateway_endpoint"`   // host:port (UDP)
-	GatewayAddress   string `json:"gateway_address"`    // the gateway's address in the tunnel: the only peer allowed in
-	Keepalive        int    `json:"keepalive"`          // seconds; keeps the NAT mapping open
-	Target           string `json:"target"`             // the PPA's address on its USB network
-	Ports            []int  `json:"ports"`              // TCP ports passed on, same number on both sides
+	ID   string `json:"id,omitempty"`   // this bridge's identifier: finds its key in the PPA
+	Name string `json:"name,omitempty"` // the name the PPA answers at through the bridge
+	// This bridge's WireGuard key, base64. With Module set it is never written to the file: the file
+	// holds it sealed to a key in the PPA, and it is here only while the bridge runs.
+	PrivateKey       string  `json:"private_key,omitempty"`
+	PublicKey        string  `json:"public_key,omitempty"` // the public half; what the gateway knows this bridge by
+	Module           *Module `json:"module,omitempty"`     // the PPA this configuration belongs to
+	Address          string  `json:"address"`              // this bridge's address in the tunnel, given by the gateway
+	GatewayPublicKey string  `json:"gateway_public_key"`   // base64
+	GatewayEndpoint  string  `json:"gateway_endpoint"`     // host:port (UDP)
+	GatewayAddress   string  `json:"gateway_address"`      // the gateway's address in the tunnel: the only peer allowed in
+	Keepalive        int     `json:"keepalive"`            // seconds; keeps the NAT mapping open
+	Target           string  `json:"target"`               // the PPA's address on its USB network
+	Ports            []int   `json:"ports"`                // TCP ports passed on, same number on both sides
 }
+
+// Module binds a configuration to one PPA: the WireGuard key is sealed (HPKE) to a key that never
+// leaves that module, with the bridge's identifier, its name and the module's identity bound in.
+type Module struct {
+	URL         string `json:"url"`                    // where the module answers on this computer, https://<name>.ence.do
+	Device      string `json:"device"`                 // identity of the module: the SKID of its device key, hex
+	KID         string `json:"kid"`                    // the key in the module that opens Enc / Ct
+	Enc         string `json:"enc"`                    // HPKE encapsulated key, base64
+	Ct          string `json:"ct"`                     // the sealed WireGuard key, base64
+	InsecureTLS bool   `json:"insecure_tls,omitempty"` // do not verify the module's certificate; for a test module only
+}
+
+// Sealed says whether the WireGuard key is kept sealed to a PPA rather than in the file.
+func (c *Config) Sealed() bool { return c.Module != nil }
+
+// Binding is what the sealed key is bound to (the HPKE additional data): change the bridge's
+// identifier, its name or the module in the file and the key no longer opens.
+func (c *Config) Binding() []byte {
+	device := ""
+	if c.Module != nil {
+		device = c.Module.Device
+	}
+	return []byte("encedo-bridge:v1\n" + c.ID + "\n" + c.Name + "\n" + device)
+}
+
+// KeyInfo is the HPKE info of the sealed key: what the message is for.
+const KeyInfo = "encedo-bridge wireguard key v1"
+
+// KeyDescr is the descr of the bridge's key in the PPA: how the key is found by the bridge's identifier.
+func KeyDescr(id string) []byte { return []byte("ENCBRIDGE:" + id) }
 
 // NewConfig is a configuration with the defaults and no key or address.
 func NewConfig() *Config {
@@ -102,7 +137,11 @@ func ReadConfig(path string) (*Config, error) {
 
 // Save writes the configuration for its owner only: it holds the private key.
 func (c *Config) Save(path string) error {
-	raw, err := json.MarshalIndent(c, "", "  ")
+	out := *c
+	if out.Sealed() {
+		out.PrivateKey = "" // sealed to the PPA: never on the disk in the clear
+	}
+	raw, err := json.MarshalIndent(&out, "", "  ")
 	if err != nil {
 		return err
 	}
@@ -128,9 +167,25 @@ func (c *Config) Save(path string) error {
 	return os.Rename(tmp.Name(), path)
 }
 
-// Validate says what is wrong with the configuration, naming the field.
+// Validate says what is wrong with the configuration, naming the field. A sealed configuration
+// passes without its private key: the PPA gives it at Connect.
 func (c *Config) Validate() error {
-	if _, err := keyHex(c.PrivateKey); err != nil {
+	if m := c.Module; m != nil {
+		if c.ID == "" {
+			return errors.New("id: missing")
+		}
+		if _, err := keyHex(c.PublicKey); err != nil {
+			return fmt.Errorf("public_key: %w", err)
+		}
+		if m.URL == "" || m.Device == "" || m.KID == "" || m.Enc == "" || m.Ct == "" {
+			return errors.New("module: incomplete")
+		}
+		if c.PrivateKey != "" {
+			if pub, err := PublicKey(c.PrivateKey); err != nil || pub != c.PublicKey {
+				return errors.New("private_key: not the key this configuration was made for")
+			}
+		}
+	} else if _, err := keyHex(c.PrivateKey); err != nil {
 		return fmt.Errorf("private_key: %w", err)
 	}
 	if _, err := keyHex(c.GatewayPublicKey); err != nil {
@@ -220,9 +275,12 @@ type Stats struct {
 
 // Options are the ways a caller follows a running bridge. All are optional.
 type Options struct {
-	OnState func(State)                      // called on every change, from the bridge's goroutine
-	Logf    func(format string, args ...any) // one line per event
-	Stats   *Stats
+	OnState func(State) // called on every change, from the bridge's goroutine
+	// Probe replaces the plain check that the PPA takes a connection. An error ends the bridge:
+	// it is for a bridge whose key came from the PPA and must not outlive it.
+	Probe func(ctx context.Context) error
+	Logf  func(format string, args ...any) // one line per event
+	Stats *Stats
 }
 
 func (o *Options) state(s State) {
@@ -299,8 +357,12 @@ func forward(in net.Conn, c *Config, port int, o *Options) {
 	wg.Wait()
 }
 
-// Run runs the bridge until ctx ends. The configuration must have passed Validate.
+// Run runs the bridge until ctx ends, or until Options.Probe fails. The configuration must have
+// passed Validate and hold the private key.
 func Run(ctx context.Context, c *Config, o Options) error {
+	if _, err := keyHex(c.PrivateKey); err != nil {
+		return errors.New("the bridge has no key: it is sealed, and the PPA has not opened it")
+	}
 	tun, tnet, err := netstack.CreateNetTUN([]netip.Addr{netip.MustParseAddr(c.Address)}, nil, mtu)
 	if err != nil {
 		return err
@@ -336,7 +398,22 @@ func Run(ctx context.Context, c *Config, o Options) error {
 	tick := time.NewTicker(probeEvery)
 	defer tick.Stop()
 	for {
-		alive := targetAlive(c)
+		alive := false
+		if o.Probe != nil {
+			if err := o.Probe(ctx); err != nil {
+				if ctx.Err() == nil {
+					if up {
+						dev.Down()
+					}
+					o.logf("stopped: %v", err)
+					return err
+				}
+			} else {
+				alive = true
+			}
+		} else {
+			alive = targetAlive(c)
+		}
 		switch {
 		case alive && !up:
 			conf, err := peerConf(c)

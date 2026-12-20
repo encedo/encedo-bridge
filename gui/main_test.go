@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -14,6 +15,8 @@ import (
 	"fyne.io/fyne/v2/widget"
 
 	"github.com/encedo/encedo-bridge/bridge"
+	"github.com/encedo/encedo-bridge/ppa"
+	"github.com/encedo/encedo-bridge/ppa/ppatest"
 )
 
 // The test driver has no window goroutine: whatever touches the window takes this lock, the bridge's
@@ -175,4 +178,70 @@ func TestLightTheme(t *testing.T) {
 		t.Fatalf("set up: %+v", s)
 	}
 	snapshot(t, u, "5-light-disconnected")
+}
+
+func waitFor(t *testing.T, what string, ok func() bool) {
+	t.Helper()
+	for end := time.Now().Add(15 * time.Second); time.Now().Before(end); time.Sleep(50 * time.Millisecond) {
+		var done bool
+		on(func() { done = ok() })
+		if done {
+			return
+		}
+	}
+	t.Fatalf("did not happen: %s", what)
+}
+
+// The key sealed to the PPA: nothing private in the file, Connect asks for the password, and the
+// bridge ends when the PPA restarts.
+func TestSealedBridgeNeedsThePPA(t *testing.T) {
+	u := newTestUI(t, variantDark)
+	module := ppatest.New()
+	module.SetStatus(map[string]interface{}{"uptime": 100.0, "ts": "2026-12-20T15:46:28Z"}, nil)
+	password, asked := "pw", 0
+	on(func() {
+		u.dial = func(string, bool) ppa.Module { return module }
+		u.askPassword = func(_ string, then func([]byte)) { asked++; then([]byte(password)) }
+		u.cfg.Address = "10.255.0.2"
+		u.cfg.GatewayEndpoint = "127.0.0.1:9"
+		u.protect("https://krzysztof.ence.do", false, []byte("pw"))
+	})
+	waitFor(t, "the bridge is set up with the PPA", func() bool { return u.busy == "" && u.cfg.Sealed() })
+	var name, keyRow string
+	on(func() { name, keyRow = u.cfg.Name, u.rows["Key"].Text })
+	if name != "krzysztof.go.ence.do" || keyRow != "sealed to the PPA" {
+		t.Fatalf("after the setup: name %q, key row %q", name, keyRow)
+	}
+	raw, err := os.ReadFile(u.cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw), "private_key") {
+		t.Fatalf("the file names a private key:\n%s", raw)
+	}
+	snapshot(t, u, "6-sealed")
+
+	// A wrong password: asked, refused, nothing runs.
+	password = "wrong"
+	on(u.connect)
+	waitFor(t, "the login was refused", func() bool { return u.busy == "" })
+	if s := look(u); asked != 1 || s.on || s.headline != "Disconnected" {
+		t.Fatalf("wrong password: asked %d, %+v", asked, s)
+	}
+
+	password = "pw"
+	on(u.connect)
+	waitState(t, u, bridge.Connected)
+	if asked != 2 {
+		t.Fatalf("the password was asked %d times", asked)
+	}
+
+	// The PPA restarts (its uptime goes back): the bridge ends by itself.
+	module.SetStatus(map[string]interface{}{"uptime": 3.0, "ts": "2026-12-20T15:50:00Z"}, nil)
+	waitFor(t, "the bridge ended after the PPA restarted", func() bool { return !u.running() && u.state == bridge.Stopped })
+	var log string
+	on(func() { log = strings.Join(u.lines, "\n") })
+	if !strings.Contains(log, "the PPA restarted") {
+		t.Fatalf("the log does not say why:\n%s", log)
+	}
 }
