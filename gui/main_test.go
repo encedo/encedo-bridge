@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/base64"
 	"image/png"
 	"net"
 	"os"
@@ -203,7 +204,10 @@ func TestSealedBridgeNeedsThePPA(t *testing.T) {
 	on(func() {
 		u.dial = func(string, bool) ppa.Module { return module }
 		u.askPassword = func(_ string, then func([]byte)) { asked++; then([]byte(password)) }
-		u.post = func(context.Context, string, []byte) (int, []byte, error) {
+		u.post = func(_ context.Context, url string, _ []byte) (int, []byte, error) {
+			if strings.HasSuffix(url, "/bridge/challenge") {
+				return 200, []byte(`{"challenge":"` + base64.StdEncoding.EncodeToString(make([]byte, 32)) + `"}`), nil
+			}
 			return 200, []byte(`{"name":"krzysztof.go.ence.do","address":"10.255.0.16","state":"pending","gateway_public_key":"aMWpqlwj9M6zpnfIqqBP7Ff/pi8SsSpHUeyI/li8UEU=","gateway_endpoint":"127.0.0.1:9","gateway_address":"10.255.0.1"}`), nil
 		}
 		u.protect("https://krzysztof.ence.do", false, []byte("pw"))

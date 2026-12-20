@@ -280,8 +280,9 @@ func HTTPPost(ctx context.Context, url string, body []byte) (int, []byte, error)
 // address and the gateway's own settings the gateway answers with in the configuration.
 //
 // The attestation is signed by the module's device key and says: this is a genuine module, this is
-// its name and bridge mode is on, this is the certificate it serves, and - through the nonce - this
-// is the WireGuard key its owner, logged in, asked to register. The gateway needs nothing else, and
+// its name and bridge mode is on, this is the certificate it serves, and - through the nonce, which is
+// the gateway's own challenge and the hash of the key - this is the WireGuard key its owner, logged
+// in, asked to register just now. The gateway needs nothing else, and
 // nobody without a login to the module can register a bridge for its name.
 //
 // The name starts to work once the bridge is connected and the gateway has seen the module through
@@ -304,9 +305,33 @@ func Register(ctx context.Context, m Module, password []byte, c *bridge.Config, 
 	if err != nil {
 		return reg, fmt.Errorf("login to the module: %w", err)
 	}
-	nonce := sha256.Sum256(pubRaw)
+	// The gateway's challenge first: the attestation then answers this one request of this gateway,
+	// so it cannot have been made beforehand or be used again.
+	base := strings.TrimRight(c.GatewayAPI, "/")
+	ask, _ := json.Marshal(map[string]string{"public_key": c.PublicKey})
+	status, reply, err := post(ctx, base+"/bridge/challenge", ask)
+	if err != nil {
+		return reg, fmt.Errorf("the gateway did not answer: %w", err)
+	}
+	var given struct {
+		Challenge string `json:"challenge"`
+		Error     string `json:"error"`
+	}
+	challenge, cerr := []byte(nil), error(nil)
+	if json.Unmarshal(reply, &given) == nil {
+		challenge, cerr = base64.StdEncoding.DecodeString(given.Challenge)
+	}
+	if status != http.StatusOK || cerr != nil || len(challenge) != 32 {
+		why := given.Error
+		if why == "" {
+			why = fmt.Sprintf("HTTP %d", status)
+		}
+		return reg, fmt.Errorf("the gateway gave no challenge: %s", why)
+	}
+	// nonce = the gateway's challenge (32 B) || SHA-256 of the WireGuard public key (32 B)
+	key := sha256.Sum256(pubRaw)
 	jwt, err := m.Attest(ctx, token, hem.AttestOpts{
-		Nonce: nonce[:], Aud: api.Hostname(), Scope: []string{"host", "device", "key"}, KID: mod.KID,
+		Nonce: append(challenge, key[:]...), Aud: api.Hostname(), Scope: []string{"host", "device", "key"}, KID: mod.KID,
 	})
 	if err != nil {
 		return reg, fmt.Errorf("the module gave no attestation: %w", err)
@@ -317,7 +342,7 @@ func Register(ctx context.Context, m Module, password []byte, c *bridge.Config, 
 		request["crt"] = base64.StdEncoding.EncodeToString(dev.Crt)
 	}
 	body, _ := json.Marshal(request)
-	status, reply, err := post(ctx, strings.TrimRight(c.GatewayAPI, "/")+"/bridge/register", body)
+	status, reply, err = post(ctx, base+"/bridge/register", body)
 	if err != nil {
 		return reg, fmt.Errorf("the gateway did not answer: %w", err)
 	}

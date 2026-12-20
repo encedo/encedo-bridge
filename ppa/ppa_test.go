@@ -12,6 +12,8 @@ import (
 	"strings"
 	"testing"
 
+	hem "github.com/encedo/hem-sdk-go"
+
 	"github.com/encedo/encedo-bridge/bridge"
 	"github.com/encedo/encedo-bridge/ppa/ppatest"
 )
@@ -207,7 +209,13 @@ func TestRegister(t *testing.T) {
 	var sentURL string
 	answer := `{"name":"krzysztof.go.ence.do","address":"10.255.0.16","state":"pending","gateway_public_key":"GWKEY","gateway_endpoint":"wg2.ence.do:51821","gateway_address":"10.255.0.1"}`
 	status := 200
+	challenge := bytes.Repeat([]byte{0xC5}, 32)
+	challengeStatus, asked := 200, ""
 	post := func(_ context.Context, url string, body []byte) (int, []byte, error) {
+		if strings.HasSuffix(url, "/bridge/challenge") {
+			asked = string(body)
+			return challengeStatus, []byte(`{"challenge":"` + base64.StdEncoding.EncodeToString(challenge) + `","expires":300}`), nil
+		}
 		sentURL, sent = url, nil
 		json.Unmarshal(body, &sent)
 		return status, []byte(answer), nil
@@ -222,7 +230,11 @@ func TestRegister(t *testing.T) {
 	// The attestation is for this gateway, binds this WireGuard key and attests the bridge's key in the module.
 	pub, _ := base64.StdEncoding.DecodeString(c.PublicKey)
 	want := sha256.Sum256(pub)
-	if a := f.LastAttest; a.Aud != "wg2.ence.do" || !bytes.Equal(a.Nonce, want[:]) || a.KID != c.Module.KID || strings.Join(a.Scope, ",") != "host,device,key" {
+	// The nonce is the gateway's challenge followed by the hash of the key the challenge was asked for.
+	if !strings.Contains(asked, c.PublicKey) {
+		t.Fatalf("the challenge was not asked for this key: %s", asked)
+	}
+	if a := f.LastAttest; a.Aud != "wg2.ence.do" || !bytes.Equal(a.Nonce, append(append([]byte(nil), challenge...), want[:]...)) || a.KID != c.Module.KID || strings.Join(a.Scope, ",") != "host,device,key" {
 		t.Fatalf("attestation request: %+v", a)
 	}
 	if reg.State != "pending" || c.Address != "10.255.0.16" || c.GatewayPublicKey != "GWKEY" {
@@ -239,6 +251,12 @@ func TestRegister(t *testing.T) {
 	if _, err := Register(ctx, f, []byte("pw"), c, post); err == nil || c.Address != "10.255.0.16" {
 		t.Fatalf("an answer for another bridge: err %v, address %q", err, c.Address)
 	}
+	// No challenge from the gateway: nothing is asked of the module's attestation.
+	challengeStatus, f.LastAttest = 429, hem.AttestOpts{}
+	if _, err := Register(ctx, f, []byte("pw"), c, post); err == nil || !strings.Contains(err.Error(), "no challenge") || f.LastAttest.Aud != "" {
+		t.Fatalf("without a challenge: err %v, attestation asked %+v", err, f.LastAttest)
+	}
+	challengeStatus = 200
 	if _, err := Register(ctx, f, []byte("bad"), c, post); err == nil {
 		t.Fatal("registered with a wrong password")
 	}

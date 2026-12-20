@@ -80,7 +80,7 @@ func (f *Fake) HpkeOpen(_ context.Context, token, kid string, _, ct []byte, o he
 }
 
 func (f *Fake) Attest(_ context.Context, _ string, o hem.AttestOpts) (string, error) {
-	if scope := strings.Join(o.Scope, ","); len(o.Nonce) != 32 || (scope != "host,device" && scope != "host,device,key") {
+	if scope := strings.Join(o.Scope, ","); (len(o.Nonce) != 32 && len(o.Nonce) != 64) || (scope != "host,device" && scope != "host,device,key") {
 		return "", fmt.Errorf("attest refused: %+v", o)
 	}
 	f.LastAttest = o
