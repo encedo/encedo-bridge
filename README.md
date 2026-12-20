@@ -54,7 +54,9 @@ but anyone who can read the file has the bridge's key.
 The gateway takes a bridge on the word of the module, not of the computer: the module signs an
 attestation that says it is a genuine PPA, what its name is, that bridge mode is on, which certificate
 it serves, and which WireGuard key its logged-in owner asked to register - in answer to a one-time
-challenge of the gateway, so the attestation cannot be prepared in advance or used twice. The gateway checks it, opens a
+challenge bound to that key, so the attestation cannot be prepared in advance or used twice. The
+challenge comes from attest.encedo.com, which then also checks that the module holds the key that
+seals the bridge's key; when that service gives none, the gateway makes its own. The gateway opens a
 tunnel address for that key, and turns the name on once it has seen that certificate through the tunnel
 - about a minute after the first Connect. A bridge that is not used for 90 days is forgotten; register
 again with `encedo-bridge register`.

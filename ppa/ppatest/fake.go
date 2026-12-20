@@ -29,6 +29,7 @@ type Fake struct {
 	LastAttest hem.AttestOpts
 	Checkins   int
 	Logins     []string
+	NoPubKey   bool
 }
 
 // New is a module with the password "pw", named krzysztof.ence.do, with bridge mode on and its clock set.
@@ -79,8 +80,16 @@ func (f *Fake) HpkeOpen(_ context.Context, token, kid string, _, ct []byte, o he
 	return append([]byte(nil), msg...), nil
 }
 
+// GetPubKey gives a stand-in public key for a key the module holds; NoPubKey makes it fail.
+func (f *Fake) GetPubKey(_ context.Context, _, kid string) (hem.PubKeyInfo, error) {
+	if _, ok := f.Keys[kid]; !ok || f.NoPubKey {
+		return hem.PubKeyInfo{}, &hem.HemError{Message: "HTTP 406", Status: 406}
+	}
+	return hem.PubKeyInfo{PubKey: []byte("public key of " + kid), Type: "MLKEM768"}, nil
+}
+
 func (f *Fake) Attest(_ context.Context, _ string, o hem.AttestOpts) (string, error) {
-	if scope := strings.Join(o.Scope, ","); (len(o.Nonce) != 32 && len(o.Nonce) != 64) || (scope != "host,device" && scope != "host,device,key") {
+	if scope := strings.Join(o.Scope, ","); len(o.Nonce) < 32 || len(o.Nonce) > 64 || (scope != "host,device" && scope != "host,device,key") {
 		return "", fmt.Errorf("attest refused: %+v", o)
 	}
 	f.LastAttest = o

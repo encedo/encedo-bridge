@@ -19,6 +19,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 	"time"
 
@@ -34,6 +35,7 @@ type Module interface {
 	CreateKey(ctx context.Context, token, label, keyType string, descr []byte, mode string) (string, error)
 	HpkeSeal(ctx context.Context, token, kid string, msg []byte, opts hem.HpkeOpts) (*hem.HpkeSealed, error)
 	HpkeOpen(ctx context.Context, token, kid string, enc, ct []byte, opts hem.HpkeOpts) ([]byte, error)
+	GetPubKey(ctx context.Context, token, kid string) (hem.PubKeyInfo, error)
 	Attest(ctx context.Context, token string, opts hem.AttestOpts) (string, error)
 	GetAttestation(ctx context.Context, token string, nonce []byte) (hem.DeviceAttestation, error)
 	GetStatus(ctx context.Context) (map[string]interface{}, error)
@@ -259,6 +261,8 @@ func wipe(b []byte) {
 	}
 }
 
+var challengeID = regexp.MustCompile(`^[0-9a-f]{32}$`)
+
 // Registration is what the gateway answers to a bridge that registered.
 type Registration struct {
 	Name             string `json:"name"`
@@ -293,9 +297,9 @@ func HTTPPost(ctx context.Context, url string, body []byte) (int, []byte, error)
 // address and the gateway's own settings the gateway answers with in the configuration.
 //
 // The attestation is signed by the module's device key and says: this is a genuine module, this is
-// its name and bridge mode is on, this is the certificate it serves, and - through the nonce, which is
-// the gateway's own challenge and the hash of the key - this is the WireGuard key its owner, logged
-// in, asked to register just now. The gateway needs nothing else, and
+// its name and bridge mode is on, this is the certificate it serves, and - through the nonce, which
+// answers a challenge bound to the key - this is the WireGuard key its owner, logged in, asked to
+// register just now. The gateway needs nothing else, and
 // nobody without a login to the module can register a bridge for its name.
 //
 // The name starts to work once the bridge is connected and the gateway has seen the module through
@@ -318,38 +322,65 @@ func Register(ctx context.Context, m Module, password []byte, c *bridge.Config, 
 	if err != nil {
 		return reg, fmt.Errorf("login to the module: %w", err)
 	}
-	// The gateway's challenge first: the attestation then answers this one request of this gateway,
-	// so it cannot have been made beforehand or be used again.
+	// A challenge first: the attestation then answers this one request, so it cannot have been made
+	// beforehand or be used again. Told which key seals the bridge's key, the gateway takes the
+	// challenge from the attestation service, which then also checks that the module holds that key;
+	// otherwise, or when the service gives none, the gateway makes the challenge itself.
 	base := strings.TrimRight(c.GatewayAPI, "/")
-	ask, _ := json.Marshal(map[string]string{"public_key": c.PublicKey})
+	want := map[string]string{"public_key": c.PublicKey}
+	if key, err := m.GetPubKey(ctx, token, mod.KID); err == nil && len(key.PubKey) > 0 && key.Type != "" {
+		want["kid"], want["key_type"], want["pubkey"] = mod.KID, key.Type, base64.StdEncoding.EncodeToString(key.PubKey)
+	}
+	ask, _ := json.Marshal(want)
 	status, reply, err := post(ctx, base+"/bridge/challenge", ask)
 	if err != nil {
 		return reg, fmt.Errorf("the gateway did not answer: %w", err)
 	}
 	var given struct {
 		Challenge string `json:"challenge"`
-		Error     string `json:"error"`
+		Request   *struct {
+			Nonce   string `json:"nonce"`
+			Aud     string `json:"aud"`
+			KID     string `json:"kid"`
+			PopArgs struct {
+				Enc string `json:"enc"`
+			} `json:"pop_args"`
+		} `json:"request"`
+		Error string `json:"error"`
 	}
-	challenge, cerr := []byte(nil), error(nil)
-	if json.Unmarshal(reply, &given) == nil {
-		challenge, cerr = base64.StdEncoding.DecodeString(given.Challenge)
-	}
-	if status != http.StatusOK || cerr != nil || len(challenge) != 32 {
+	if json.Unmarshal(reply, &given) != nil || status != http.StatusOK {
 		why := given.Error
 		if why == "" {
 			why = fmt.Sprintf("HTTP %d", status)
 		}
 		return reg, fmt.Errorf("the gateway gave no challenge: %s", why)
 	}
-	// nonce = the gateway's challenge (32 B) || SHA-256 of the WireGuard public key (32 B)
-	key := sha256.Sum256(pubRaw)
-	jwt, err := m.Attest(ctx, token, hem.AttestOpts{
-		Nonce: append(challenge, key[:]...), Aud: api.Hostname(), Scope: []string{"host", "device", "key"}, KID: mod.KID,
-	})
+	opts := hem.AttestOpts{Aud: api.Hostname(), Scope: []string{"host", "device", "key"}, KID: mod.KID}
+	request := map[string]string{"public_key": c.PublicKey}
+	if r := given.Request; r != nil {
+		// The service's challenge: its nonce binds the WireGuard key, and the module proves it holds
+		// the sealing key. Nothing but the request for this key and this gateway is passed on.
+		nonce, nerr := base64.StdEncoding.DecodeString(r.Nonce)
+		enc, eerr := base64.StdEncoding.DecodeString(r.PopArgs.Enc)
+		if nerr != nil || eerr != nil || len(nonce) < 32 || len(nonce) > 64 || len(enc) == 0 || r.Aud != opts.Aud || !strings.EqualFold(r.KID, mod.KID) || !challengeID.MatchString(given.Challenge) {
+			return reg, errors.New("the gateway gave no challenge: not a request for this bridge")
+		}
+		opts.Nonce, opts.Pop = nonce, &hem.AttestPop{Enc: enc}
+		request["challenge"] = given.Challenge
+	} else {
+		challenge, cerr := base64.StdEncoding.DecodeString(given.Challenge)
+		if cerr != nil || len(challenge) != 32 {
+			return reg, errors.New("the gateway gave no challenge: not a challenge")
+		}
+		// nonce = the gateway's challenge (32 B) || SHA-256 of the WireGuard public key (32 B)
+		key := sha256.Sum256(pubRaw)
+		opts.Nonce = append(challenge, key[:]...)
+	}
+	jwt, err := m.Attest(ctx, token, opts)
 	if err != nil {
 		return reg, fmt.Errorf("the module gave no attestation: %w", err)
 	}
-	request := map[string]string{"attestation": jwt, "public_key": c.PublicKey}
+	request["attestation"] = jwt
 	// The device certificate lets the verifier check a module it has no record of yet.
 	if dev, err := m.GetAttestation(ctx, token, nil); err == nil && len(dev.Crt) > 0 {
 		request["crt"] = base64.StdEncoding.EncodeToString(dev.Crt)

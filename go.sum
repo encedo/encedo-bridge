@@ -1,5 +1,7 @@
 github.com/encedo/hem-sdk-go v0.0.0-20261220171116-0236d62bc400 h1:HWheopWAjJCKSmiy4aNXqdpyW2TUZO8kCOk8T3r/wB4=
 github.com/encedo/hem-sdk-go v0.0.0-20261220171116-0236d62bc400/go.mod h1:w+M75GKRfEZyF8Yuusb/ZQvZtR0THJN96bmDMriOrNw=
+github.com/encedo/hem-sdk-go v0.0.0-20261220213225-a8979896bb56 h1:BFZE3WRMtUzkP038b/oRN2x8WDp/n58Yk/1cN+TxL74=
+github.com/encedo/hem-sdk-go v0.0.0-20261220213225-a8979896bb56/go.mod h1:MHEbzTAK+vvxiFl489C9Gfaj6ANhTqCt52H7FCHYEuc=
 github.com/google/btree v1.1.2 h1:xf4v41cLI2Z6FxbKm+8Bu+m8ifhj15JuZ9sa0jZCMUU=
 github.com/google/btree v1.1.2/go.mod h1:qOPhT0dTNdNzV6Z/lhRX0YXUafgPLFUh+gZMl761Gm4=
 golang.org/x/crypto v0.37.0 h1:kJNSjF/Xp7kU0iB2Z+9viTPMW4EqqsrywMXLJOOsXSE=

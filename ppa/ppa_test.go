@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -261,5 +262,58 @@ func TestRegister(t *testing.T) {
 	challengeStatus = 200
 	if _, err := Register(ctx, f, []byte("bad"), c, post); err == nil {
 		t.Fatal("registered with a wrong password")
+	}
+}
+
+// With the service's challenge the gateway passes on, the module is asked for exactly that request and
+// for the proof that it holds the sealing key; the challenge's id goes back with the registration.
+func TestRegisterServiceChallenge(t *testing.T) {
+	ctx := context.Background()
+	f := ppatest.New()
+	c := setup(t, f)
+	nonce, enc, id := bytes.Repeat([]byte{0xA7}, 32), []byte("hpke enc"), strings.Repeat("ab", 16)
+	aud, kid := "wg2.ence.do", c.Module.KID
+	var asked, sent map[string]string
+	post := func(_ context.Context, url string, body []byte) (int, []byte, error) {
+		if strings.HasSuffix(url, "/bridge/challenge") {
+			asked = nil
+			json.Unmarshal(body, &asked)
+			return 200, []byte(fmt.Sprintf(`{"mode":"attest","challenge":%q,"expires":300,"request":{"nonce":%q,"aud":%q,"kid":%q,"pop_args":{"enc":%q}}}`,
+				id, base64.StdEncoding.EncodeToString(nonce), aud, kid, base64.StdEncoding.EncodeToString(enc))), nil
+		}
+		sent = nil
+		json.Unmarshal(body, &sent)
+		return 200, []byte(`{"name":"krzysztof.go.ence.do","address":"10.255.0.16","state":"pending","gateway_public_key":"GWKEY","gateway_endpoint":"wg2.ence.do:51821","gateway_address":"10.255.0.1"}`), nil
+	}
+	if _, err := Register(ctx, f, []byte("pw"), c, post); err != nil {
+		t.Fatalf("Register: %v", err)
+	}
+	if asked["public_key"] != c.PublicKey || asked["kid"] != kid || asked["key_type"] != "MLKEM768" || asked["pubkey"] == "" {
+		t.Fatalf("challenge asked with: %v", asked)
+	}
+	a := f.LastAttest
+	if !bytes.Equal(a.Nonce, nonce) || a.Aud != "wg2.ence.do" || a.KID != kid || a.Pop == nil || !bytes.Equal(a.Pop.Enc, enc) || strings.Join(a.Scope, ",") != "host,device,key" {
+		t.Fatalf("attestation request: %+v", a)
+	}
+	if sent["challenge"] != id || sent["attestation"] == "" || sent["public_key"] != c.PublicKey {
+		t.Fatalf("registration sent: %v", sent)
+	}
+
+	// A request for another verifier or another key is not passed to the module.
+	for _, bad := range []*string{&aud, &kid} {
+		keep := *bad
+		*bad = strings.Repeat("0", 32)
+		f.LastAttest = hem.AttestOpts{}
+		if _, err := Register(ctx, f, []byte("pw"), c, post); err == nil || f.LastAttest.Aud != "" {
+			t.Fatalf("a request that is not for this bridge: err %v, asked %+v", err, f.LastAttest)
+		}
+		*bad = keep
+	}
+
+	// A module that does not give the key's public part: the gateway is asked for its own challenge.
+	f.NoPubKey = true
+	Register(ctx, f, []byte("pw"), c, post)
+	if _, has := asked["kid"]; has || asked["public_key"] != c.PublicKey {
+		t.Fatalf("without the public part: %v", asked)
 	}
 }

@@ -3,7 +3,7 @@ module github.com/encedo/encedo-bridge
 go 1.26.5
 
 require (
-	github.com/encedo/hem-sdk-go v0.0.0-20261220171116-0236d62bc400
+	github.com/encedo/hem-sdk-go v0.0.0-20261220213225-a8979896bb56
 	golang.org/x/term v0.31.0
 	golang.zx2c4.com/wireguard v0.0.0-20261024220952-b3bc704ef0ee
 )
