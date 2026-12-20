@@ -31,6 +31,28 @@ jobs:
       - name: Window toolkit libraries (Linux)
         if: matrix.goos == 'linux'
         run: sudo apt-get update && sudo apt-get install -y gcc libgl1-mesa-dev xorg-dev libxkbcommon-dev libwayland-dev libegl1-mesa-dev
+      # The compiler on the Windows ARM runner's PATH is the x64 one, and the arm64 runtime/cgo
+      # assembly does not pass through it. This puts a native aarch64 toolchain first (the same
+      # pinned archive encedo-wg-hsm builds with).
+      - name: C compiler (Windows on ARM)
+        if: matrix.goos == 'windows' && matrix.goarch == 'arm64'
+        shell: bash
+        run: |
+          set -eu
+          ver=20260908
+          sum=7fe35f60407473c420ac72b25137f54385b0affd2c42efd507c0062fc626ab56
+          zip=llvm-mingw-$ver-ucrt-aarch64.zip
+          work=../_toolchain
+          rm -rf "$work"; mkdir -p "$work"
+          curl -sSLf -o "$work/$zip" "https://github.com/mstorsjo/llvm-mingw/releases/download/$ver/$zip"
+          echo "$sum  $work/$zip" | sha256sum -c -
+          powershell -NoProfile -Command "Expand-Archive -Force '$work/$zip' '$work/x'"
+          bin="$(cd "$work/x/llvm-mingw-$ver-ucrt-aarch64/bin" && pwd -W)"
+          "$bin/aarch64-w64-mingw32-gcc.exe" --version | head -1
+          {
+            echo "CC=$bin/aarch64-w64-mingw32-gcc.exe"
+            echo "CXX=$bin/aarch64-w64-mingw32-g++.exe"
+          } >> "$GITHUB_ENV"
       - name: Test
         shell: bash
         run: |
