@@ -61,7 +61,7 @@ func TestBridgePassesConnections(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	gw := device.NewDevice(tun, conn.NewDefaultBind(), device.NewLogger(device.LogLevelError, "gateway: "))
+	gw := device.NewDevice(tun, conn.NewStdNetBind(), device.NewLogger(device.LogLevelError, "gateway: "))
 	defer gw.Close()
 	if err := gw.IpcSet(fmt.Sprintf("private_key=%s\nlisten_port=%d\npublic_key=%s\nallowed_ip=10.255.0.2/32\n",
 		hex.EncodeToString(gwPriv), gwPort, hex.EncodeToString(brPub))); err != nil {
@@ -85,7 +85,7 @@ func TestBridgePassesConnections(t *testing.T) {
 	done := make(chan error, 1)
 	states := make(chan State, 16)
 	var stats Stats
-	go func() { done <- Run(ctx, cfg, Options{OnState: func(s State) { states <- s }, Stats: &stats}) }()
+	go func() { done <- Run(ctx, cfg, Options{OnState: func(s State) { states <- s }, Stats: &stats, Logf: t.Logf}) }()
 
 	get := func() (string, error) {
 		client := &http.Client{Timeout: 3 * time.Second, Transport: &http.Transport{DialContext: gwNet.DialContext, DisableKeepAlives: true}}

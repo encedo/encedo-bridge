@@ -30,7 +30,7 @@ jobs:
           go-version-file: go.mod
       - name: Window toolkit libraries (Linux)
         if: matrix.goos == 'linux'
-        run: sudo apt-get update && sudo apt-get install -y gcc libgl1-mesa-dev xorg-dev libxkbcommon-dev
+        run: sudo apt-get update && sudo apt-get install -y gcc libgl1-mesa-dev xorg-dev libxkbcommon-dev libwayland-dev libegl1-mesa-dev
       - name: Test
         shell: bash
         run: |

@@ -305,7 +305,9 @@ func Run(ctx context.Context, c *Config, o Options) error {
 	if err != nil {
 		return err
 	}
-	dev := device.NewDevice(tun, conn.NewDefaultBind(), device.NewLogger(device.LogLevelError, "wireguard: "))
+	// The portable UDP layer on every system. The default one on Windows (registered I/O) did not
+	// bring the tunnel back after it had been taken down: the test failed there and only there.
+	dev := device.NewDevice(tun, conn.NewStdNetBind(), device.NewLogger(device.LogLevelError, "wireguard: "))
 	defer dev.Close()
 	defer o.state(Stopped)
 
