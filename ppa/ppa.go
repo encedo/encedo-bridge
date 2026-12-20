@@ -227,7 +227,7 @@ func Probe(m Module) func(ctx context.Context) error {
 			return nil
 		}
 		misses = 0
-		uptime, ok := status["uptime"].(float64)
+		uptime, ok := number(status["uptime"])
 		if !ok {
 			return nil
 		}
@@ -238,6 +238,19 @@ func Probe(m Module) func(ctx context.Context) error {
 		last = uptime
 		return nil
 	}
+}
+
+// number reads a JSON number: the SDK decodes with UseNumber, so it is a json.Number there and a
+// float64 from a plain decoder.
+func number(v interface{}) (float64, bool) {
+	switch n := v.(type) {
+	case json.Number:
+		f, err := n.Float64()
+		return f, err == nil
+	case float64:
+		return n, true
+	}
+	return 0, false
 }
 
 func wipe(b []byte) {

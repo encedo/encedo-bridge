@@ -9,6 +9,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -151,7 +152,8 @@ func TestProbe(t *testing.T) {
 	probe := Probe(f)
 	up := func(uptime float64, clock bool) {
 		f.StatusErr = nil
-		f.Status = map[string]interface{}{"uptime": uptime}
+		// As the SDK gives it: a json.Number, not a float64.
+		f.Status = map[string]interface{}{"uptime": json.Number(strconv.FormatFloat(uptime, 'f', -1, 64))}
 		if clock {
 			f.Status["ts"] = "2026-12-20T15:46:28Z"
 		}
