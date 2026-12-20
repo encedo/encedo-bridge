@@ -54,6 +54,12 @@ type ui struct {
 	cfgPath string
 	cfg     *bridge.Config
 
+	// do runs a function on the window's goroutine: fyne.Do, except in tests, where the test
+	// driver has no such goroutine and the test serialises the calls itself.
+	do func(func())
+	// work counts bridge goroutines that may still touch the window.
+	work sync.WaitGroup
+
 	// The bridge. cancel is nil while it is not running; done closes when it has stopped.
 	mu     sync.Mutex
 	cancel context.CancelFunc
@@ -125,13 +131,13 @@ func main() {
 	a.SetIcon(appIcon)
 	a.Settings().SetTheme(th)
 
-	u := &ui{app: a, cfgPath: *configPath, rows: map[string]*widget.Label{}}
+	u := &ui{app: a, cfgPath: *configPath, rows: map[string]*widget.Label{}, do: fyne.Do}
 	u.win = a.NewWindow(windowTitle)
 	u.build()
 	u.setupTray()
 	u.win.SetCloseIntercept(u.closeWindow)
 	if ln != nil {
-		go serveInstance(ln, func() { fyne.Do(u.present) })
+		go serveInstance(ln, func() { u.do(u.present) })
 	}
 
 	u.loadConfig()
@@ -140,7 +146,7 @@ func main() {
 	// The numbers in the window move while the bridge works.
 	go func() {
 		for range time.Tick(time.Second) {
-			fyne.Do(u.renderLive)
+			u.do(u.renderLive)
 		}
 	}()
 	if *connect {
@@ -215,14 +221,16 @@ func (u *ui) connect() {
 	u.mu.Unlock()
 	u.setState(bridge.Waiting)
 
+	u.work.Add(1)
 	go func() {
+		defer u.work.Done()
 		err := bridge.Run(ctx, &cfg, bridge.Options{
 			OnState: func(s bridge.State) {
 				if s != bridge.Stopped { // the end is reported below, with its reason
-					fyne.Do(func() { u.setState(s) })
+					u.do(func() { u.setState(s) })
 				}
 			},
-			Logf:  func(f string, args ...any) { fyne.Do(func() { u.logf(f, args...) }) },
+			Logf:  func(f string, args ...any) { u.do(func() { u.logf(f, args...) }) },
 			Stats: stats,
 		})
 		cancel()
@@ -230,7 +238,7 @@ func (u *ui) connect() {
 		u.cancel, u.done = nil, nil
 		u.mu.Unlock()
 		close(done)
-		fyne.Do(func() {
+		u.do(func() {
 			if err != nil {
 				u.logf("the bridge stopped: %v", err)
 			}

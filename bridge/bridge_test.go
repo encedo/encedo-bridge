@@ -85,7 +85,9 @@ func TestBridgePassesConnections(t *testing.T) {
 	done := make(chan error, 1)
 	states := make(chan State, 16)
 	var stats Stats
-	go func() { done <- Run(ctx, cfg, Options{OnState: func(s State) { states <- s }, Stats: &stats, Logf: t.Logf}) }()
+	go func() {
+		done <- Run(ctx, cfg, Options{OnState: func(s State) { states <- s }, Stats: &stats, Logf: t.Logf})
+	}()
 
 	get := func() (string, error) {
 		client := &http.Client{Timeout: 3 * time.Second, Transport: &http.Transport{DialContext: gwNet.DialContext, DisableKeepAlives: true}}

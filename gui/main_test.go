@@ -5,6 +5,8 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"runtime"
+	"sync"
 	"testing"
 	"time"
 
@@ -14,21 +16,42 @@ import (
 	"github.com/encedo/encedo-bridge/bridge"
 )
 
+// The test driver has no window goroutine: whatever touches the window takes this lock, the bridge's
+// goroutines through ui.do and the test through on.
+var windowLock sync.Mutex
+
+func on(f func()) {
+	windowLock.Lock()
+	defer windowLock.Unlock()
+	f()
+}
+
 func newTestUI(t *testing.T, variant variantChoice) *ui {
 	t.Helper()
-	a := test.NewApp()
-	t.Cleanup(a.Quit)
-	a.Settings().SetTheme(encedoTheme{variant: variant})
-	u := &ui{app: a, cfgPath: filepath.Join(t.TempDir(), "cfg", configName), rows: map[string]*widget.Label{}}
-	u.win = a.NewWindow(windowTitle)
-	u.build()
-	u.loadConfig()
-	u.render()
+	var u *ui
+	on(func() {
+		a := test.NewApp()
+		a.Settings().SetTheme(encedoTheme{variant: variant})
+		u = &ui{app: a, cfgPath: filepath.Join(t.TempDir(), "cfg", configName), rows: map[string]*widget.Label{}, do: on}
+		u.win = a.NewWindow(windowTitle)
+		u.build()
+		u.loadConfig()
+		u.render()
+	})
+	t.Cleanup(func() {
+		u.stop()
+		u.work.Wait() // nothing of this window runs into the next test
+	})
 	return u
 }
 
 // snapshot writes what the window shows to $BRIDGE_SNAPSHOTS/<name>.png, for a person to look at.
 func snapshot(t *testing.T, u *ui, name string) {
+	t.Helper()
+	on(func() { snapshotLocked(t, u, name) })
+}
+
+func snapshotLocked(t *testing.T, u *ui, name string) {
 	dir := os.Getenv("BRIDGE_SNAPSHOTS")
 	if dir == "" {
 		return
@@ -46,11 +69,26 @@ func snapshot(t *testing.T, u *ui, name string) {
 func waitState(t *testing.T, u *ui, want bridge.State) {
 	t.Helper()
 	for end := time.Now().Add(10 * time.Second); time.Now().Before(end); time.Sleep(50 * time.Millisecond) {
-		if u.state == want {
+		var got bridge.State
+		on(func() { got = u.state })
+		if got == want {
 			return
 		}
 	}
-	t.Fatalf("state %v, want %v", u.state, want)
+	t.Fatalf("the window did not reach state %v", want)
+}
+
+// seen is what a person reads off the window.
+type seen struct {
+	headline, button           string
+	buttonOff, settingsOff, on bool
+}
+
+func look(u *ui) (s seen) {
+	on(func() {
+		s = seen{u.headline.Text, u.action.Text, u.action.Disabled(), u.settings.Disabled(), u.running()}
+	})
+	return s
 }
 
 // A first start makes a key and a configuration, and says what is still missing; with the tunnel
@@ -63,11 +101,11 @@ func TestWindowFollowsTheBridge(t *testing.T) {
 	}
 	if st, err := os.Stat(u.cfgPath); err != nil {
 		t.Fatal(err)
-	} else if st.Mode().Perm()&0o077 != 0 {
+	} else if runtime.GOOS != "windows" && st.Mode().Perm()&0o077 != 0 {
 		t.Fatalf("the configuration is readable by others: %v", st.Mode())
 	}
-	if u.headline.Text != "Not set up" || !u.action.Disabled() {
-		t.Fatalf("without a tunnel address: headline %q, Connect disabled %v", u.headline.Text, u.action.Disabled())
+	if s := look(u); s.headline != "Not set up" || !s.buttonOff {
+		t.Fatalf("without a tunnel address: %+v", s)
 	}
 	snapshot(t, u, "1-not-set-up")
 
@@ -85,37 +123,39 @@ func TestWindowFollowsTheBridge(t *testing.T) {
 			c.Close()
 		}
 	}()
-	u.cfg.Name = "krzysztof.go.ence.do"
-	u.cfg.Address = "10.255.0.2"
-	u.cfg.Target = "127.0.0.1"
-	u.cfg.Ports = []int{ppa.Addr().(*net.TCPAddr).Port}
-	u.cfg.GatewayEndpoint = "127.0.0.1:9" // nothing there: the tunnel comes up and waits for the gateway
-	u.render()
-	if u.headline.Text != "Disconnected" || u.action.Disabled() || u.action.Text != "Connect" {
-		t.Fatalf("set up: headline %q, button %q disabled %v", u.headline.Text, u.action.Text, u.action.Disabled())
+	on(func() {
+		u.cfg.Name = "krzysztof.go.ence.do"
+		u.cfg.Address = "10.255.0.2"
+		u.cfg.Target = "127.0.0.1"
+		u.cfg.Ports = []int{ppa.Addr().(*net.TCPAddr).Port}
+		u.cfg.GatewayEndpoint = "127.0.0.1:9" // nothing there: the tunnel comes up and waits for the gateway
+		u.render()
+	})
+	if s := look(u); s.headline != "Disconnected" || s.buttonOff || s.button != "Connect" {
+		t.Fatalf("set up: %+v", s)
 	}
 	snapshot(t, u, "2-disconnected")
 
-	u.connect()
+	on(u.connect)
 	waitState(t, u, bridge.Connected)
-	if u.headline.Text != "Connected" || u.action.Text != "Disconnect" || !u.settings.Disabled() {
-		t.Fatalf("connected: headline %q, button %q, settings disabled %v", u.headline.Text, u.action.Text, u.settings.Disabled())
+	if s := look(u); s.headline != "Connected" || s.button != "Disconnect" || !s.settingsOff {
+		t.Fatalf("connected: %+v", s)
 	}
-	u.renderLive()
+	on(u.renderLive)
 	snapshot(t, u, "3-connected")
 
-	u.disconnect()
+	on(u.disconnect)
 	waitState(t, u, bridge.Stopped)
-	if u.running() || u.headline.Text != "Disconnected" || u.action.Text != "Connect" {
-		t.Fatalf("after Disconnect: running %v, headline %q, button %q", u.running(), u.headline.Text, u.action.Text)
+	if s := look(u); s.on || s.headline != "Disconnected" || s.button != "Connect" {
+		t.Fatalf("after Disconnect: %+v", s)
 	}
 
 	// The PPA is gone: the bridge runs and waits.
 	ppa.Close()
-	u.connect()
+	on(u.connect)
 	waitState(t, u, bridge.Waiting)
-	if u.headline.Text != "Waiting for the PPA" {
-		t.Fatalf("PPA gone: headline %q", u.headline.Text)
+	if s := look(u); s.headline != "Waiting for the PPA" {
+		t.Fatalf("PPA gone: %+v", s)
 	}
 	snapshot(t, u, "4-waiting")
 	u.stop()
@@ -126,8 +166,13 @@ func TestWindowFollowsTheBridge(t *testing.T) {
 
 func TestLightTheme(t *testing.T) {
 	u := newTestUI(t, variantLight)
-	u.cfg.Address = "10.255.0.2"
-	u.cfg.Name = "krzysztof.go.ence.do"
-	u.render()
+	on(func() {
+		u.cfg.Address = "10.255.0.2"
+		u.cfg.Name = "krzysztof.go.ence.do"
+		u.render()
+	})
+	if s := look(u); s.headline != "Disconnected" || s.buttonOff {
+		t.Fatalf("set up: %+v", s)
+	}
 	snapshot(t, u, "5-light-disconnected")
 }
