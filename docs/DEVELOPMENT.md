@@ -17,7 +17,7 @@ and a tray menu with the state, the one action it calls for, Open window and Qui
   here in words; the log has the error itself.
 - **Set up**: the PPA's address and the gateway's (Encedo's unless changed), then a login. A PPA that has a
   bridge's key already leads to a page that says so, before anything is made (*Replace* or *Cancel*).
-- **Settings**: the PPA, the appearance, start at login (macOS: a LaunchAgent with `-background`), *Set up
+- **Settings**: the PPA, the appearance, forwarding of plain HTTP (off by default), start at login (macOS: a LaunchAgent with `-background`), *Set up
   again...*, *Advanced...* (the configuration, read-only, and *Erase...*: the key deleted from the PPA, then the
   program as new) and *Show log*.
 - **Logging in** (`gui/login.go`): a paired phone is asked, in a modal with the time left, *Use password* and

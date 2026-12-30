@@ -68,7 +68,7 @@ func TestSaveLeavesTheUsualOut(t *testing.T) {
 	c.Address = "10.255.0.16"
 	for _, unusual := range []bool{false, true} {
 		if unusual {
-			c.Keepalive, c.Ports, c.GatewayAPI = 0, []int{443}, "https://gw.example:8080"
+			c.Keepalive, c.Ports, c.GatewayAPI = 0, []int{80, 443}, "https://gw.example:8080"
 		}
 		if err := c.Save(path); err != nil {
 			t.Fatal(err)
@@ -81,6 +81,28 @@ func TestSaveLeavesTheUsualOut(t *testing.T) {
 		}
 		if back, err := ReadConfig(path); err != nil || !reflect.DeepEqual(back, c) {
 			t.Fatalf("read back %+v, %v; want %+v", back, err, c)
+		}
+	}
+}
+
+// HTTPS alone unless HTTP is asked for; other ports of a file written by hand stay.
+func TestForwardHTTP(t *testing.T) {
+	c := NewConfig()
+	if c.ForwardsHTTP() || !reflect.DeepEqual(c.Ports, []int{443}) {
+		t.Fatalf("a new bridge passes on %v", c.Ports)
+	}
+	for _, x := range []struct {
+		on          bool
+		ports, want []int
+	}{
+		{true, []int{443}, []int{80, 443}},
+		{true, []int{80, 443}, []int{80, 443}},
+		{false, []int{80, 443, 8443}, []int{443, 8443}},
+		{false, []int{80}, []int{443}},
+	} {
+		c.Ports = x.ports
+		if c.ForwardHTTP(x.on); !reflect.DeepEqual(c.Ports, x.want) || c.ForwardsHTTP() != x.on {
+			t.Errorf("%v, HTTP %v: %v, want %v", x.ports, x.on, c.Ports, x.want)
 		}
 	}
 }

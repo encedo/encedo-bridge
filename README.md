@@ -113,7 +113,8 @@ flowchart LR
 | **Encedo Bridge** | Holds the tunnel, passes each connection on to the PPA, watches that the PPA is there | the same |
 | **PPA** | Ends TLS with its own certificate, authenticates the user, holds the key that opens the bridge's key | everything addressed to it |
 
-Port 80 is passed on as well. It is plain HTTP and is not encrypted on the way to the gateway.
+Only HTTPS (port 443) is passed on. Plain HTTP (port 80) is not encrypted on the way to the gateway, so it is off
+until you turn it on: **Settings > Forward HTTP**, or `"ports": [80, 443]` in the configuration file.
 
 There are two programs with one core. Each holds the bridge itself; no service runs in the background.
 
@@ -250,7 +251,7 @@ These are written only when they differ from the default:
 | Field | Default | What it is for |
 |---|---|---|
 | `gateway_api` | `https://wg2.ence.do:8080` | where the bridge registers; the only address built into the program |
-| `ports` | `[80, 443]` | the TCP ports passed on |
+| `ports` | `[443]` | the TCP ports passed on; `[80, 443]` adds plain HTTP |
 | `keepalive` | `25` | seconds between keepalives, which hold the router's NAT mapping open; `0` turns them off |
 | `module.insecure_tls` | `false` | does not verify the PPA's certificate on the USB network; for a test module only |
 

@@ -48,7 +48,8 @@ const DefaultGatewayAPI = "https://wg2.ence.do:8080"
 
 const defaultKeepalive = 25
 
-var defaultPorts = []int{80, 443}
+// HTTPS alone: plain HTTP is readable on its way to the gateway, so it is passed on only when asked for.
+var defaultPorts = []int{443}
 
 // Config is the bridge configuration file (JSON).
 type Config struct {
@@ -103,6 +104,23 @@ func KeyDescr(id string) []byte { return []byte("ENCBRIDGE:" + id) }
 // The setup and the registration fill in the rest.
 func NewConfig() *Config {
 	return &Config{GatewayAPI: DefaultGatewayAPI, Keepalive: defaultKeepalive, Ports: slices.Clone(defaultPorts)}
+}
+
+const portHTTP = 80
+
+// ForwardsHTTP says whether plain HTTP is passed on too.
+func (c *Config) ForwardsHTTP() bool { return slices.Contains(c.Ports, portHTTP) }
+
+// ForwardHTTP turns plain HTTP on or off; the other ports stay.
+func (c *Config) ForwardHTTP(on bool) {
+	ports := slices.DeleteFunc(slices.Clone(c.Ports), func(p int) bool { return p == portHTTP })
+	if on {
+		ports = append([]int{portHTTP}, ports...)
+	}
+	if len(ports) == 0 {
+		ports = slices.Clone(defaultPorts)
+	}
+	c.Ports = ports
 }
 
 const configName = "bridge.json"

@@ -527,6 +527,27 @@ func TestSaveConfirmsTheAppearance(t *testing.T) {
 	})
 }
 
+// HTTP is off, cannot be chosen before the setup, and is kept in the bridge's file once it is turned on.
+func TestForwardHTTP(t *testing.T) {
+	u := newTestUI(t, variantDark)
+	on(func() {
+		u.go2(pageSettings)
+		if u.http.Checked || !u.http.Disabled() {
+			t.Error("before the setup: HTTP is on, or can be chosen")
+		}
+		u.cfg.Address = "10.255.0.16"
+		for _, want := range []bool{true, false} {
+			u.go2(pageSettings)
+			u.http.SetChecked(want)
+			u.onSaveSettings()
+			saved, err := bridge.ReadConfig(u.cfgPath)
+			if err != nil || u.message != "Saved." || saved.ForwardsHTTP() != want || u.cfg.ForwardsHTTP() != want {
+				t.Errorf("HTTP %v: %q, %v, %v", want, u.message, saved, err)
+			}
+		}
+	})
+}
+
 // Erase deletes the bridge's key from the PPA and starts as new; when that fails nothing changes.
 func TestErase(t *testing.T) {
 	t.Setenv("HOME", t.TempDir()) // the LaunchAgent

@@ -61,6 +61,7 @@ type pages struct {
 	addr    *widget.Entry  // Set up: the PPA's address
 	gateway *widget.Entry  // Set up: the gateway, Encedo's unless changed
 	look    *widget.Select // Settings: Appearance
+	http    *widget.Check  // Settings: pass on plain HTTP too
 	atLogin *widget.Check  // Settings: start at login (macOS)
 
 	old  []ppa.BridgeKey // Replace: the bridges the PPA has already
@@ -91,6 +92,7 @@ func (u *ui) build() {
 			u.app.Settings().SetTheme(th)
 		}
 	}
+	u.http = widget.NewCheck("", nil)
 	u.atLogin = widget.NewCheck("", nil)
 	u.win.SetFixedSize(true)
 	u.win.Resize(fyne.NewSize(winW, winH))
@@ -140,6 +142,7 @@ func (u *ui) go2(p page) {
 			u.gateway.SetText(host(u.cfg.GatewayAPI))
 		}
 	case pageSettings:
+		u.http.SetChecked(u.cfg.ForwardsHTTP())
 		u.atLogin.SetChecked(autostartOn())
 	}
 	u.page, u.problem, u.message = p, "", ""
@@ -474,7 +477,9 @@ func (u *ui) settingsPage() fyne.CanvasObject {
 	rows := [][2]fyne.CanvasObject{
 		field("PPA", widget.NewLabel(where), "For another PPA, set the bridge up again."),
 		field("Appearance", u.look, ""),
+		field("Forward HTTP", u.http, "Port 80 too. It is not encrypted; HTTPS always works."),
 	}
+	enable(u.http, u.cfg.Module != nil || u.cfg.Address != "") // it is kept in the bridge's file
 	if autostartSupported {
 		rows = append(rows, field("Start at login", u.atLogin, "In the menu bar. It connects once you log in to the PPA."))
 	}
@@ -489,11 +494,8 @@ func (u *ui) settingsPage() fyne.CanvasObject {
 	if u.problem != "" {
 		body.Add(danger(u.problem))
 	}
-	bs := []fyne.CanvasObject{widget.NewButton("Back", func() { u.go2(pageStatus) })}
-	if autostartSupported {
-		bs = append(bs, primary("Save", u.onSaveSettings))
-	}
-	return frame(container.NewVScroll(body), u.buttons(bs...))
+	return frame(container.NewVScroll(body), u.buttons(
+		widget.NewButton("Back", func() { u.go2(pageStatus) }), primary("Save", u.onSaveSettings)))
 }
 
 func (u *ui) onSaveSettings() {
@@ -501,13 +503,29 @@ func (u *ui) onSaveSettings() {
 	if u.lookSet { // kept when it was chosen; Save only confirms it
 		u.lookSet, u.message = false, "Saved."
 	}
+	if u.http.Checked != u.cfg.ForwardsHTTP() {
+		cfg := *u.cfg
+		cfg.ForwardHTTP(u.http.Checked)
+		if err := cfg.Save(u.cfgPath); err != nil {
+			u.message = ""
+			u.failed("HTTP forwarding not changed", err)
+			return
+		}
+		u.cfg, u.message = &cfg, "Saved."
+		u.logf("ports passed on: %v", cfg.Ports)
+		if u.running() {
+			u.message = "Saved, from the next Connect."
+		}
+	}
 	if u.atLogin.Checked != autostartOn() {
 		if err := setAutostart(u.atLogin.Checked); err != nil {
 			u.message = ""
 			u.failed("start at login not changed", err)
 			return
 		}
-		u.message = "Saved."
+		if u.message == "Nothing changed." {
+			u.message = "Saved."
+		}
 	}
 	u.render()
 }
