@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Encedo Bridge
+Comment=Reach your Encedo PPA from the internet
+Exec=/usr/bin/encedo-bridge-gui
+Icon=encedo-bridge
+Terminal=false
+Categories=Network;Security;
+Keywords=Encedo;PPA;HEM;bridge;WireGuard;
+# GLFW takes WM_CLASS from the window's title.
+StartupWMClass=Encedo Bridge

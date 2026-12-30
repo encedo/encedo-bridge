@@ -1,0 +1,45 @@
+#!/usr/bin/env bash
+# Makes the packages from dist/bin/<os>-<arch>/ (packaging/build.sh) into dist/packages/:
+#   linux      encedo-bridge-<version>-linux-<arch>.deb, .rpm
+#   windows    encedo-bridge-<version>-windows-<arch>-setup.exe (needs makensis)
+#   every one  encedo-bridge-cli-<version>-<os>-<arch>.tar.gz / .zip, the command line alone
+# Runs on Linux or macOS for all of them: ./packaging/package.sh linux-amd64 windows-arm64 ...
+set -euo pipefail
+root=$(cd "$(dirname "$0")/.." && pwd)
+cd "$root"
+VERSION=$(packaging/version.sh)
+export VERSION
+out="$root/dist/packages"
+mkdir -p "$out"
+for target in "$@"; do
+	os=${target%-*} ARCH=${target#*-} BIN="dist/bin/$target"
+	export ARCH BIN
+	name="encedo-bridge-$VERSION-$target"
+	case "$os" in
+	linux)
+		chmod 755 "$BIN/encedo-bridge" "$BIN/encedo-bridge-gui"
+		for kind in deb rpm; do
+			go run github.com/goreleaser/nfpm/v2/cmd/nfpm@v2.49.2 package -f packaging/linux/nfpm.yaml -p "$kind" -t "$out/$name.$kind"
+		done ;;
+	windows)
+		makensis -V2 "-DVERSION=$VERSION" "-DARCH=$ARCH" "-DBIN=$root/$BIN" "-DOUT=$out/$name-setup.exe" packaging/windows/installer.nsi ;;
+	darwin) ;; # the .dmg is gui/macos/build.sh's
+	*) echo "unknown target $target" >&2; exit 1 ;;
+	esac
+
+	cli="encedo-bridge-cli-$VERSION-${target/darwin/macos}"
+	work=$(mktemp -d)
+	mkdir "$work/$cli"
+	cp README.md LICENSE THIRD_PARTY_LICENSES.txt "$work/$cli/"
+	if [ "$os" = windows ]; then
+		cp "$BIN/encedo-bridge.exe" "$work/$cli/"
+		(cd "$work" && zip -qr - "$cli") > "$out/$cli.zip"
+	else
+		cp "$BIN/encedo-bridge" "$work/$cli/"
+		chmod 755 "$work/$cli/encedo-bridge"
+		tar -C "$work" -czf "$out/$cli.tar.gz" "$cli"
+	fi
+	rm -r "${work:?}/${cli:?}"
+	rmdir "$work"
+done
+ls -l "$out"

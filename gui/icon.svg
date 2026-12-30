@@ -1,30 +1,16 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
-  <!-- The boundary and what stays inside it. The ring is the module, the dot is
-       the key, and the key is inside. Nothing borrowed from the category's shared
-       vocabulary — no padlock, no shield, no globe, no keyhole — and it is the
-       window's status dot promoted to a mark, so the application and its icon say
-       the same thing in the same colours.
+  <!-- The ring of encedo-wg-hsm and hem-ssh-agent - the module - with Tower
+       Bridge in it: the road runs from one side of the ring to the other. The
+       colours are rkv.pl's.
 
-       Proportioned at 16 px, where a tray draws it, and the constraint is the GAP
-       rather than the ring: the gap is what makes this containment instead of a
-       blob, and it is the first thing to close. Measured — at six units the gap
-       all but vanished, at three the ring broke up under antialiasing.
+       Filled shapes only: Fyne does not scale a stroke's width with the size.
 
-       Everything outside is transparent, and the ground is a disc rather than a
-       rounded rectangle: the rectangle's corners showed as dark chips against a
-       tray that has its own background, which no icon controls.
-
-       The disc runs a little past the ring on purpose. Flush with it, the light
-       ring met a light tray directly and disappeared into it, leaving a dark
-       blob with a green centre. A unit and a half of dark rim separates the mark
-       from whatever is behind it without bringing back a corner.
-
-       A viewBox and no width or height, deliberately. An icon theme's scalable
-       directory means "draw this at whatever size is asked for", but a loader
-       that finds an intrinsic size honours it: with width="64" the mark was
-       drawn 64 units across in the middle of a slot twice that, and reached the
-       dash as a small thing surrounded by space. -->
+       A viewBox and no width or height: a loader that finds an intrinsic size
+       honours it and draws the mark small in its slot. icon.png is made from
+       this file (TestIconPNG). -->
   <circle cx="32" cy="32" r="27" fill="#0A0E0E"/>
-  <circle cx="32" cy="32" r="23.5" fill="none" stroke="#C7D4CF" stroke-width="4"/>
-  <circle cx="32" cy="32" r="7" fill="#47C6A3"/>
+  <circle cx="32" cy="32" r="25.5" fill="#C7D4CF"/>
+  <circle cx="32" cy="32" r="21.5" fill="#0A0E0E"/>
+  <path fill="#47C6A3" d="M25.00 24.20L25.00 27.20L39.00 27.20L39.00 24.20L41.60 18.50L44.20 24.20L44.20 28.81L44.87 29.70L45.57 30.56L46.30 31.37L47.06 32.14L47.85 32.86L48.67 33.53L49.52 34.16L50.40 34.74L51.31 35.28L52.25 35.78L53.19 36.21L52.78 37.88L51.52 37.31L50.50 36.78L49.52 36.20L48.53 35.54L47.61 34.86L46.72 34.13L45.90 33.38L45.05 32.53L44.20 31.57L44.20 45.50L39.00 45.50L39.00 30.10L25.00 30.10L25.00 45.50L19.80 45.50L19.80 31.57L18.95 32.53L18.13 33.35L17.28 34.13L16.39 34.86L15.47 35.54L14.52 36.17L13.54 36.76L12.52 37.29L11.22 37.88L10.81 36.21L11.75 35.78L12.69 35.28L13.60 34.74L14.48 34.16L15.33 33.53L16.15 32.86L16.94 32.14L17.70 31.37L18.43 30.56L19.13 29.70L19.80 28.81L19.80 24.20L22.40 18.50Z"/>
+  <path fill="#E8F0ED" d="M52.22 39.60L11.78 39.60L11.49 38.78L11.18 37.76L10.78 36.00L53.22 36.00L52.82 37.76L52.51 38.78Z"/>
 </svg>

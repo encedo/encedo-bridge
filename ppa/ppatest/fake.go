@@ -30,6 +30,13 @@ type Fake struct {
 	Checkins   int
 	Logins     []string
 	NoPubKey   bool
+	// Phones are the labels of the paired phones; NoSearch refuses a search without a login.
+	Phones   []string
+	NoSearch bool
+	// Phone is what the paired phone answers: nil approves the request.
+	Phone error
+	// LastRemote is the last request sent to the phone.
+	LastRemote hem.RemoteOpts
 }
 
 // New is a module with the password "pw", named krzysztof.ence.do, with bridge mode on and its clock set.
@@ -49,6 +56,46 @@ func (f *Fake) AuthPassword(_ context.Context, password []byte, scope string, _ 
 	}
 	f.Logins = append(f.Logins, scope)
 	return "token:" + scope, nil
+}
+
+// AuthRemote is a login approved on the phone; as in the module, it needs the clock.
+func (f *Fake) AuthRemote(_ context.Context, scope string, o hem.RemoteOpts) (string, error) {
+	if !f.ClockSet {
+		return "", &hem.HemError{Message: "HTTP 403", Status: 403}
+	}
+	f.LastRemote = o
+	if f.Phone != nil {
+		return "", f.Phone
+	}
+	f.Logins = append(f.Logins, "phone "+scope)
+	return "token:" + scope, nil
+}
+
+// SearchKeysAll finds the paired phones and the keys by the start of their descr, without a login.
+func (f *Fake) SearchKeysAll(_ context.Context, _ string, pattern []byte, _ hem.SearchOpts) ([]hem.KeyEntry, error) {
+	if f.NoSearch {
+		return nil, &hem.HemError{Message: "HTTP 401", Status: 401}
+	}
+	var found []hem.KeyEntry
+	if string(pattern) == "EXTAID" {
+		for _, label := range f.Phones {
+			found = append(found, hem.KeyEntry{Label: label})
+		}
+	}
+	for kid, descr := range f.Keys {
+		if strings.HasPrefix(descr, string(pattern)) {
+			found = append(found, hem.KeyEntry{KID: kid, Label: "Encedo Bridge " + kid, Descr: []byte(descr), Created: 1798483879})
+		}
+	}
+	return found, nil
+}
+
+func (f *Fake) DeleteKey(_ context.Context, token, kid string) error {
+	if _, ok := f.Keys[kid]; !ok || token != "token:keymgmt:del" {
+		return fmt.Errorf("delete refused: %s %s", token, kid)
+	}
+	delete(f.Keys, kid)
+	return nil
 }
 
 func (f *Fake) CreateKey(_ context.Context, token, _, keyType string, descr []byte, mode string) (string, error) {

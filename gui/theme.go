@@ -52,6 +52,28 @@ func themeFor(name string) (encedoTheme, error) {
 
 var _ fyne.Theme = encedoTheme{}
 
+// prefTheme: the Appearance chosen in Settings; -theme, when given, wins for that run.
+const prefTheme = "theme"
+
+var themeLabels = []string{"System", "Light", "Dark"}
+
+func themeName(label string) string {
+	if label == "System" {
+		return "auto"
+	}
+	return strings.ToLower(label)
+}
+
+func themeLabel(name string) string {
+	switch name {
+	case "light":
+		return "Light"
+	case "dark":
+		return "Dark"
+	}
+	return "System"
+}
+
 // Light and dark are peers, not an inversion: each was chosen against its own
 // ground, as on the page.
 var (
@@ -173,5 +195,12 @@ const uiScale = 1
 func (encedoTheme) Size(n fyne.ThemeSizeName) float32 {
 	// Every size here is in device-independent units, so this and the display
 	// scale multiply cleanly. There is not a pixel constant in the program.
+	switch n {
+	// Rounder than the toolkit's own, to sit well inside a macOS window.
+	case theme.SizeNamePopupRadius, theme.SizeNameDialogRadius:
+		return 16 * uiScale
+	case theme.SizeNameButtonRadius, theme.SizeNameInputRadius, theme.SizeNameCardRadius:
+		return 8 * uiScale
+	}
 	return theme.DefaultTheme().Size(n) * uiScale
 }

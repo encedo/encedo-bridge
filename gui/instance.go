@@ -1,7 +1,6 @@
 package main
 
 import (
-	"fmt"
 	"net"
 	"os"
 	"path/filepath"
@@ -77,15 +76,4 @@ func serveInstance(ln net.Listener, show func()) {
 		c.Close()
 		show()
 	}
-}
-
-// instanceDir is where the address is kept: beside this application's own
-// settings, so it is per-user. Two people logged into one machine are two
-// desktops and two modules, and neither should be handing windows to the other.
-func instanceDir() (string, error) {
-	base, err := os.UserConfigDir()
-	if err != nil {
-		return "", fmt.Errorf("finding the configuration directory: %w", err)
-	}
-	return filepath.Join(base, appID), nil
 }

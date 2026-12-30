@@ -1,0 +1,30 @@
+# The .deb and the .rpm (packaging/package.sh). VERSION, ARCH and BIN come from there.
+name: encedo-bridge
+arch: ${ARCH}
+platform: linux
+version: ${VERSION}
+section: net
+priority: optional
+maintainer: Krzysztof Rutecki <krzysztof@encedo.com>
+vendor: RKV sp. z o.o.
+license: MIT
+homepage: https://github.com/encedo/encedo-bridge
+description: |-
+  Reach the Encedo PPA you left plugged in from anywhere on the internet
+  Keeps a WireGuard tunnel to the Encedo gateway and passes the connections
+  that arrive through it on to the PPA. TLS ends in the PPA. A window with a
+  tray icon (encedo-bridge-gui) and a command line (encedo-bridge).
+contents:
+  - { src: "${BIN}/encedo-bridge", dst: /usr/bin/encedo-bridge, expand: true, file_info: { mode: 0755 } }
+  - { src: "${BIN}/encedo-bridge-gui", dst: /usr/bin/encedo-bridge-gui, expand: true, file_info: { mode: 0755 } }
+  - { src: packaging/linux/encedo-bridge.desktop, dst: /usr/share/applications/encedo-bridge.desktop, file_info: { mode: 0644 } }
+  - { src: gui/icon.svg, dst: /usr/share/icons/hicolor/scalable/apps/encedo-bridge.svg, file_info: { mode: 0644 } }
+  - { src: LICENSE, dst: /usr/share/doc/encedo-bridge/copyright, file_info: { mode: 0644 } }
+  - { src: THIRD_PARTY_LICENSES.txt, dst: /usr/share/doc/encedo-bridge/THIRD_PARTY_LICENSES.txt, file_info: { mode: 0644 } }
+  - { src: README.md, dst: /usr/share/doc/encedo-bridge/README.md, file_info: { mode: 0644 } }
+# What the window links and loads. The command line needs nothing.
+overrides:
+  deb:
+    depends: [libc6, libgl1, libx11-6, libxcursor1, libxrandr2, libxinerama1, libxi6, libxxf86vm1, libwayland-client0, libwayland-cursor0, libwayland-egl1, libxkbcommon0]
+  rpm:
+    depends: ["libGL.so.1()(64bit)", "libX11.so.6()(64bit)", "libXcursor.so.1()(64bit)", "libXrandr.so.2()(64bit)", "libXinerama.so.1()(64bit)", "libXi.so.6()(64bit)", "libXxf86vm.so.1()(64bit)", "libwayland-client.so.0()(64bit)", "libwayland-cursor.so.0()(64bit)", "libwayland-egl.so.1()(64bit)", "libxkbcommon.so.0()(64bit)"]

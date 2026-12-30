@@ -19,6 +19,8 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -39,15 +41,14 @@ const (
 	mtu          = 1420
 )
 
-// Defaults of the Encedo bridge gateway.
-const (
-	DefaultGatewayPublicKey = "aMWpqlwj9M6zpnfIqqBP7Ff/pi8SsSpHUeyI/li8UEU="
-	DefaultGatewayEndpoint  = "wg2.ence.do:51821"
-	DefaultGatewayAddress   = "10.255.0.1"
-	DefaultGatewayAPI       = "https://wg2.ence.do:8080"
-	DefaultTarget           = "192.168.7.1"
-	DefaultKeepalive        = 25
-)
+// DefaultGatewayAPI is where a bridge registers itself, and the only address built in: the gateway
+// answers a registration with its key, its endpoint and the tunnel addresses, and the PPA's own
+// address comes from its name.
+const DefaultGatewayAPI = "https://wg2.ence.do:8080"
+
+const defaultKeepalive = 25
+
+var defaultPorts = []int{80, 443}
 
 // Config is the bridge configuration file (JSON).
 type Config struct {
@@ -56,16 +57,16 @@ type Config struct {
 	// This bridge's WireGuard key, base64. With Module set it is never written to the file: the file
 	// holds it sealed to a key in the PPA, and it is here only while the bridge runs.
 	PrivateKey       string  `json:"private_key,omitempty"`
-	PublicKey        string  `json:"public_key,omitempty"`  // the public half; what the gateway knows this bridge by
-	Module           *Module `json:"module,omitempty"`      // the PPA this configuration belongs to
-	Address          string  `json:"address"`               // this bridge's address in the tunnel, given by the gateway
-	GatewayPublicKey string  `json:"gateway_public_key"`    // base64
-	GatewayEndpoint  string  `json:"gateway_endpoint"`      // host:port (UDP)
-	GatewayAddress   string  `json:"gateway_address"`       // the gateway's address in the tunnel: the only peer allowed in
-	GatewayAPI       string  `json:"gateway_api,omitempty"` // where a bridge registers itself, https://host:port
-	Keepalive        int     `json:"keepalive"`             // seconds; keeps the NAT mapping open
-	Target           string  `json:"target"`                // the PPA's address on its USB network
-	Ports            []int   `json:"ports"`                 // TCP ports passed on, same number on both sides
+	PublicKey        string  `json:"public_key,omitempty"`         // the public half; what the gateway knows this bridge by
+	Module           *Module `json:"module,omitempty"`             // the PPA this configuration belongs to
+	Address          string  `json:"address,omitempty"`            // this bridge's address in the tunnel, given by the gateway
+	GatewayPublicKey string  `json:"gateway_public_key,omitempty"` // base64
+	GatewayEndpoint  string  `json:"gateway_endpoint,omitempty"`   // host:port (UDP)
+	GatewayAddress   string  `json:"gateway_address,omitempty"`    // the gateway's address in the tunnel: the only peer allowed in
+	GatewayAPI       string  `json:"gateway_api,omitempty"`        // where a bridge registers itself, https://host:port
+	Keepalive        int     `json:"keepalive"`                    // seconds; keeps the NAT mapping open
+	Target           string  `json:"target,omitempty"`             // the PPA's IP address on its USB network, looked up at the setup
+	Ports            []int   `json:"ports"`                        // TCP ports passed on, same number on both sides
 }
 
 // Module binds a configuration to one PPA: the WireGuard key is sealed (HPKE) to a key that never
@@ -98,20 +99,68 @@ const KeyInfo = "encedo-bridge wireguard key v1"
 // KeyDescr is the descr of the bridge's key in the PPA: how the key is found by the bridge's identifier.
 func KeyDescr(id string) []byte { return []byte("ENCBRIDGE:" + id) }
 
-// NewConfig is a configuration with the defaults and no key or address.
+// NewConfig is the configuration before the setup: where to register, and how to pass traffic on.
+// The setup and the registration fill in the rest.
 func NewConfig() *Config {
-	return &Config{
-		GatewayPublicKey: DefaultGatewayPublicKey,
-		GatewayEndpoint:  DefaultGatewayEndpoint,
-		GatewayAddress:   DefaultGatewayAddress,
-		GatewayAPI:       DefaultGatewayAPI,
-		Keepalive:        DefaultKeepalive,
-		Target:           DefaultTarget,
-		Ports:            []int{80, 443},
-	}
+	return &Config{GatewayAPI: DefaultGatewayAPI, Keepalive: defaultKeepalive, Ports: slices.Clone(defaultPorts)}
 }
 
-// LoadConfig reads and checks a configuration file. Fields left out take the defaults.
+const configName = "bridge.json"
+
+// ConfigDir is where the person's configuration is: ~/.config/encedo-bridge ($XDG_CONFIG_HOME) on
+// macOS and Linux, the application data on Windows.
+func ConfigDir() (string, error) {
+	if runtime.GOOS == "windows" {
+		return oldConfigDir()
+	}
+	if base := os.Getenv("XDG_CONFIG_HOME"); filepath.IsAbs(base) {
+		return filepath.Join(base, "encedo-bridge"), nil
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(home, ".config", "encedo-bridge"), nil
+}
+
+// oldConfigDir is where the window kept the configuration before ConfigDir.
+func oldConfigDir() (string, error) {
+	base, err := os.UserConfigDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(base, "com.encedo.bridge"), nil
+}
+
+// ConfigPath is the configuration file used when none is named. One of an earlier version is moved
+// there, when it holds a bridge and there is none in the new place.
+func ConfigPath() (string, error) {
+	dir, err := ConfigDir()
+	if err != nil {
+		return "", err
+	}
+	path := filepath.Join(dir, configName)
+	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+		return path, nil
+	}
+	oldDir, err := oldConfigDir()
+	if err != nil || oldDir == dir {
+		return path, nil
+	}
+	old := filepath.Join(oldDir, configName)
+	if c, err := ReadConfig(old); err != nil || (!c.Sealed() && c.Address == "") {
+		return path, nil
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return "", err
+	}
+	if err := os.Rename(old, path); err != nil {
+		return "", fmt.Errorf("moving %s: %w", old, err)
+	}
+	return path, nil
+}
+
+// LoadConfig reads and checks a configuration file. gateway_api, ports and keepalive may be left out.
 func LoadConfig(path string) (*Config, error) {
 	c, err := ReadConfig(path)
 	if err != nil {
@@ -144,7 +193,23 @@ func (c *Config) Save(path string) error {
 	if out.Sealed() {
 		out.PrivateKey = "" // sealed to the PPA: never on the disk in the clear
 	}
-	raw, err := json.MarshalIndent(&out, "", "  ")
+	// What is as usual is left out: the file says what is this bridge's own.
+	file := struct {
+		*Config
+		GatewayAPI string `json:"gateway_api,omitempty"`
+		Keepalive  *int   `json:"keepalive,omitempty"`
+		Ports      []int  `json:"ports,omitempty"`
+	}{Config: &out}
+	if out.GatewayAPI != DefaultGatewayAPI {
+		file.GatewayAPI = out.GatewayAPI
+	}
+	if out.Keepalive != defaultKeepalive {
+		file.Keepalive = &out.Keepalive
+	}
+	if !slices.Equal(out.Ports, defaultPorts) {
+		file.Ports = out.Ports
+	}
+	raw, err := json.MarshalIndent(&file, "", "  ")
 	if err != nil {
 		return err
 	}

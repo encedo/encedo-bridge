@@ -1,3 +1,4 @@
 dist/
 bridge.json
 *.exe
+*.syso
