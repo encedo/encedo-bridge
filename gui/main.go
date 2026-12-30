@@ -57,8 +57,12 @@ type ui struct {
 	askPassword func(title string, then func(password []byte), cancelled func())
 	waitPhone   func(phones string, cancel, usePassword func()) (hide func())
 	post        ppa.Post // how a registration reaches the gateway
-	lookSet     bool     // the Appearance was changed since the last Save
-	busy        string   // what is being done with the PPA right now, "" when nothing
+	// tokens are the PPA's, by scope: what was allowed for the setup or the registration also does for
+	// the Connect after it. None is kept once the bridge is unlocked, so a later Connect asks again.
+	// One action with the PPA runs at a time (busy), and only that action touches them.
+	tokens  map[string]string
+	lookSet bool   // the Appearance was changed since the last Save
+	busy    string // what is being done with the PPA right now, "" when nothing
 
 	// The bridge. cancel is nil while it is not running; done closes when it has stopped.
 	mu     sync.Mutex
@@ -131,7 +135,7 @@ func main() {
 	}
 	a.Settings().SetTheme(th)
 
-	u := &ui{app: a, cfgPath: *configPath, do: fyne.Do}
+	u := &ui{app: a, cfgPath: *configPath, do: fyne.Do, tokens: map[string]string{}}
 	u.dial = func(url string, insecureTLS bool) ppa.Module { return ppa.Dial(url, insecureTLS) }
 	u.askPassword = u.passwordDialog
 	u.waitPhone = u.phoneDialog
@@ -220,7 +224,13 @@ func (u *ui) unlock() {
 		defer cancel()
 		m := u.dial(cfg.Module.URL, cfg.Module.InsecureTLS)
 		l := u.newLogin(ctx, m, "To unlock the bridge.", phoneNote(cfg.Name))
-		private, err := ppa.Unlock(ctx, m, l.token, &cfg)
+		kept := len(u.tokens) > 0
+		private, err := ppa.Unlock(ctx, m, ppa.Keep(l.token, u.tokens), &cfg)
+		clear(u.tokens)
+		var he *hem.HemError
+		if kept && errors.As(err, &he) && (he.Status == 401 || he.Status == 403) {
+			private, err = ppa.Unlock(ctx, m, l.token, &cfg) // the PPA no longer takes the kept token
+		}
 		l.close()
 		u.do(func() {
 			u.setBusy("")
@@ -249,7 +259,8 @@ func (u *ui) protect(url string, insecureTLS bool) {
 		defer cancel()
 		m := u.dial(url, insecureTLS)
 		l := u.newLogin(ctx, m, "To set the bridge up.", phoneNote("setup, "+strings.TrimPrefix(url, "https://")))
-		err := ppa.Setup(ctx, m, l.token, url, insecureTLS, &cfg)
+		login := ppa.Keep(l.token, u.tokens)
+		err := ppa.Setup(ctx, m, login, url, insecureTLS, &cfg)
 		if err == nil {
 			cfg.Address = ""          // the old key's; the gateway gives a new one
 			err = cfg.Save(u.cfgPath) // the key in the module exists now, whatever the gateway says
@@ -257,7 +268,7 @@ func (u *ui) protect(url string, insecureTLS bool) {
 		var reg ppa.Registration
 		var regErr error
 		if err == nil {
-			if reg, regErr = ppa.Register(ctx, m, l.token, &cfg, u.post); regErr == nil {
+			if reg, regErr = ppa.Register(ctx, m, login, &cfg, u.post); regErr == nil {
 				err = cfg.Save(u.cfgPath)
 			}
 		}
@@ -302,7 +313,7 @@ func (u *ui) register() {
 		defer cancel()
 		m := u.dial(cfg.Module.URL, cfg.Module.InsecureTLS)
 		l := u.newLogin(ctx, m, "To register the bridge.", phoneNote(cfg.Name))
-		reg, err := ppa.Register(ctx, m, l.token, &cfg, u.post)
+		reg, err := ppa.Register(ctx, m, ppa.Keep(l.token, u.tokens), &cfg, u.post)
 		l.close()
 		if err == nil {
 			err = cfg.Save(u.cfgPath)
@@ -341,6 +352,7 @@ func (u *ui) erase() {
 			}
 		}
 		u.stop()
+		clear(u.tokens)
 		u.do(func() {
 			u.setBusy("")
 			if err := os.Remove(u.cfgPath); err != nil && !errors.Is(err, os.ErrNotExist) {

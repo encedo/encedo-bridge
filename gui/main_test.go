@@ -54,7 +54,7 @@ func newTestUI(t *testing.T, variant variantChoice) *ui {
 	on(func() {
 		a := test.NewApp()
 		a.Settings().SetTheme(encedoTheme{variant: variant})
-		u = &ui{app: a, cfgPath: filepath.Join(t.TempDir(), "cfg", "bridge.json"), do: on}
+		u = &ui{app: a, cfgPath: filepath.Join(t.TempDir(), "cfg", "bridge.json"), do: on, tokens: map[string]string{}}
 		u.loadConfig()
 		u.build()
 	})
@@ -253,7 +253,7 @@ func TestSealedBridgeNeedsThePPA(t *testing.T) {
 	if asked != 1 {
 		t.Fatalf("the setup asked for the password %d times", asked)
 	}
-	on(func() { asked = 0 })
+	on(func() { asked = 0; clear(u.tokens) }) // later, when the setup's login has ended
 
 	// A wrong password: asked, refused, nothing runs.
 	password = "wrong"
@@ -435,6 +435,32 @@ func TestSetupPages(t *testing.T) {
 	waitFor(t, "registered", func() bool { return u.busy == "" && u.cfg.Address != "" })
 	if s := look(u); s.action != "Connect" || u.problem != "" {
 		t.Fatalf("registered: %+v, %q", s, u.problem)
+	}
+
+	// One login for the key does for the setup, the registration and the first Connect; the next
+	// Connect asks again. A kept token the PPA no longer takes is not the end of it either.
+	f.SetStatus(map[string]interface{}{"uptime": 100.0, "ts": "2026-12-30T00:00:00Z"}, nil)
+	scope := "keymgmt:use:" + u.cfg.Module.KID
+	for i, name := range []string{"first Connect", "second Connect", "stale token"} {
+		if name == "stale token" {
+			on(func() { u.tokens[scope] = "token:gone" })
+		}
+		on(u.connect)
+		waitFor(t, name, func() bool { return u.busy == "" })
+		if s := look(u); !s.on || len(u.tokens) != 0 {
+			t.Fatalf("%s: %+v, %q, tokens kept %d", name, s, u.problem, len(u.tokens))
+		}
+		n := 0
+		for _, l := range f.Logins {
+			if l == scope {
+				n++
+			}
+		}
+		if n != i+1 {
+			t.Fatalf("%s: %d logins for the key, want %d", name, n, i+1)
+		}
+		on(u.disconnect)
+		waitFor(t, name+": stopped", func() bool { return !u.running() && u.state == bridge.Stopped })
 	}
 
 	// Again: the PPA has a key by now, so nothing happens before Replace.

@@ -48,7 +48,7 @@ Uninstalling leaves the configuration in place. To remove the bridge completely,
 1. Start Encedo Bridge and press **Set up...**.
 2. Enter the PPA's own address, `<name>.ence.do`. The gateway is filled in already. Press **Continue** and log
    in to the PPA. The bridge makes its key and registers at the gateway.
-3. Press **Connect** and log in. The first time, allow about a minute before `https://<name>.go.ence.do`
+3. Press **Connect**. Shortly after the setup this needs no new login; later it does. The first time, allow about a minute before `https://<name>.go.ence.do`
    answers.
 
 The program stays in the system tray (the menu bar on a Mac) when its window is closed.
@@ -188,7 +188,8 @@ sequenceDiagram
     E->>E: close the tunnel, forget the key
 ```
 
-Connecting again always takes a new login. The gateway is not told about the end; a browser that tries the
+The login of a setup or a registration also does for the first Connect after it, while it is valid. After that every
+Connect takes a new login. The gateway is not told about the end; a browser that tries the
 address afterwards waits up to 10 seconds before it fails.
 
 ### A connection from the internet
@@ -268,7 +269,8 @@ makes the key pair, and [bridge.example.json](bridge.example.json) shows the fie
 
 - **The bridge's key** is sealed with HPKE (ML-KEM-768) to a key made in the PPA. It is in the clear only in
   memory, while the bridge is connected.
-- **Logins** are asked for one scope, the use of that one key. The password is not stored.
+- **Logins** are asked for one scope, the use of that one key. The
+  password is not stored; a login is kept in memory only, and no longer than until the bridge is connected.
 - **The gateway** passes HTTPS on without decrypting it; the TLS key is in the PPA. It is also the only place
   that sees a visitor's IP address: to the bridge every connection comes from the gateway.
 - **The tunnel** lets in one address, the gateway's, and only on the ports passed on. Nothing else on the

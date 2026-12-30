@@ -67,12 +67,18 @@ var (
 // note is shown with the request. A token is kept for as long as the Login is and the person allowed,
 // so that setting up, registering and starting the bridge do not ask for the same thing three times.
 func Phone(m Module, note string) Login {
-	tokens := map[string]string{}
+	return Keep(func(ctx context.Context, scope string) (string, error) { return phoneLogin(ctx, m, scope, note) },
+		map[string]string{})
+}
+
+// Keep is a login that asks only for what tokens, by scope, does not have yet, and puts there what it
+// gets. A token is used until it ends.
+func Keep(login Login, tokens map[string]string) Login {
 	return func(ctx context.Context, scope string) (string, error) {
 		if t, ok := tokens[scope]; ok && !expiring(t) {
 			return t, nil
 		}
-		t, err := phoneLogin(ctx, m, scope, note)
+		t, err := login(ctx, scope)
 		if err == nil {
 			tokens[scope] = t
 		}
@@ -151,7 +157,7 @@ const (
 	// Audience of the attestation the bridge reads for itself (it is not a verifier: the token
 	// tells it which module this is, the gateway is the one that checks tokens).
 	audience = "encedo-bridge"
-	tokenTTL = 60 // seconds: each token is used at once
+	tokenTTL = 300 // seconds: from the setup to the first Connect
 )
 
 // Dial is the client for the module at url (https://<name>.ence.do).

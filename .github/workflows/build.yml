@@ -68,8 +68,13 @@ jobs:
       - name: Test
         shell: bash
         run: |
-          go vet ./... && go test ./...
-          cd gui && go vet . && go test .
+          # What failed is also said on the run's page, which needs no login to read.
+          check() {
+            { go vet ./... && go test ./...; } 2>&1 | tee "$RUNNER_TEMP/test.log" && return
+            echo "::error title=${{ matrix.goos }}-${{ matrix.goarch }}::$(grep -v '^ok\|no test files' "$RUNNER_TEMP/test.log" | tail -40 | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')"
+            return 1
+          }
+          check && cd gui && check
       - name: Build
         shell: bash
         run: |
