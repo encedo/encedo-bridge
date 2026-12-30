@@ -46,14 +46,14 @@ func TestSetupSealsTheKeyAndUnlockOpensIt(t *testing.T) {
 	if c.PrivateKey != "" {
 		t.Fatal("the private key stayed in the configuration")
 	}
-	if c.Name != "krzysztof.go.ence.do" || c.Module.Device != f.Device || c.Module.URL != "https://krzysztof.ence.do" || len(c.ID) != 16 {
+	if c.Name != "krzysztof.go.ence.do" || c.Module.Device != f.Device || c.Module.URL != "https://krzysztof.ence.do" || c.ID != "" {
 		t.Fatalf("configuration: %+v module %+v", c, c.Module)
 	}
 	if c.Target != "192.168.7.1" {
 		t.Fatalf("target %q, not the address of the module's name", c.Target)
 	}
-	if f.Keys[c.Module.KID] != "ENCBRIDGE:"+c.ID {
-		t.Fatalf("the key in the module is not found by the bridge's id: %v", f.Keys)
+	if d := f.Keys[c.Module.KID]; !strings.HasPrefix(d, "ENCBRIDGE:") || len(d) != len("ENCBRIDGE:")+16 {
+		t.Fatalf("the key in the module is not marked as a bridge's: %v", f.Keys)
 	}
 	if err := c.Validate(); err != nil {
 		t.Fatalf("a sealed configuration without its key must pass: %v", err)
@@ -208,7 +208,7 @@ func TestUnlockRefuses(t *testing.T) {
 	edited.Name = "other.go.ence.do"
 	fails("name edited in the file", "did not open", &edited, renamed, "pw")
 
-	// The bridge's identifier edited: the same.
+	// An identifier added: the same.
 	edited = *c
 	edited.ID = "0000000000000000"
 	fails("id edited in the file", "did not open", &edited, f, "pw")
@@ -413,5 +413,37 @@ func TestRegisterServiceChallenge(t *testing.T) {
 	Register(ctx, f, Password(f, []byte("pw")), c, post)
 	if _, has := asked["kid"]; has || asked["public_key"] != c.PublicKey {
 		t.Fatalf("without the public part: %v", asked)
+	}
+}
+
+// A file made before 0.9.0 has an identifier, bound to the sealed key: it still opens.
+func TestUnlockOpensAnEarlierFile(t *testing.T) {
+	ctx := context.Background()
+	f := ppatest.New()
+	c := setup(t, f)
+	private, err := Unlock(ctx, f, Password(f, []byte("pw")), c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.ID = "4f1c09d2a7b35e88"
+	if want := "encedo-bridge:v1\n4f1c09d2a7b35e88\nkrzysztof.go.ence.do\n" + f.Device; string(c.Binding()) != want {
+		t.Fatalf("binding %q, want %q", c.Binding(), want)
+	}
+	raw, _ := base64.StdEncoding.DecodeString(private)
+	sealed, err := f.HpkeSeal(ctx, "token:keymgmt:use:"+c.Module.KID, c.Module.KID, raw, hem.HpkeOpts{Info: []byte(bridge.KeyInfo), AAD: c.Binding()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.Module.Ct = base64.StdEncoding.EncodeToString(sealed.Ct)
+	path := filepath.Join(t.TempDir(), "bridge.json")
+	if err := c.Save(path); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := bridge.LoadConfig(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := Unlock(ctx, f, Password(f, []byte("pw")), loaded); err != nil || got != private {
+		t.Fatalf("an earlier file does not open: %v", err)
 	}
 }

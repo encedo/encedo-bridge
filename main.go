@@ -187,7 +187,7 @@ func (x *cli) setupWith(ctx context.Context, s *session, url string, c *bridge.C
 	if err := c.Save(x.path); err != nil {
 		return err
 	}
-	x.con.say("Bridge %s is set up for %s; its key is sealed to the PPA.", c.ID, c.Name)
+	x.con.say("The bridge is set up for %s; its key is sealed to the PPA.", c.Name)
 	x.con.say("Public key: %s", c.PublicKey)
 	if x.manual {
 		x.con.say("Not registered: give the public key to the gateway and put what it assigns in %s: address, gateway_public_key, gateway_endpoint, gateway_address.", x.path)

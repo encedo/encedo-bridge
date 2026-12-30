@@ -53,7 +53,7 @@ var defaultPorts = []int{443}
 
 // Config is the bridge configuration file (JSON).
 type Config struct {
-	ID   string `json:"id,omitempty"`   // this bridge's identifier: finds its key in the PPA
+	ID   string `json:"id,omitempty"`   // only in a file made before 0.9.0, see Binding
 	Name string `json:"name,omitempty"` // the name the PPA answers at through the bridge
 	// This bridge's WireGuard key, base64. With Module set it is never written to the file: the file
 	// holds it sealed to a key in the PPA, and it is here only while the bridge runs.
@@ -71,7 +71,7 @@ type Config struct {
 }
 
 // Module binds a configuration to one PPA: the WireGuard key is sealed (HPKE) to a key that never
-// leaves that module, with the bridge's identifier, its name and the module's identity bound in.
+// leaves that module, with the bridge's name and the module's identity bound in.
 type Module struct {
 	URL         string `json:"url"`                    // where the module answers on this computer, https://<name>.ence.do
 	Device      string `json:"device"`                 // identity of the module: the SKID of its device key, hex
@@ -84,20 +84,25 @@ type Module struct {
 // Sealed says whether the WireGuard key is kept sealed to a PPA rather than in the file.
 func (c *Config) Sealed() bool { return c.Module != nil }
 
-// Binding is what the sealed key is bound to (the HPKE additional data): change the bridge's
-// identifier, its name or the module in the file and the key no longer opens.
+// Binding is what the sealed key is bound to (the HPKE additional data): change the bridge's name or
+// the module in the file and the key no longer opens. A file made before 0.9.0 has an identifier, which
+// is bound in too.
 func (c *Config) Binding() []byte {
 	device := ""
 	if c.Module != nil {
 		device = c.Module.Device
 	}
-	return []byte("encedo-bridge:v1\n" + c.ID + "\n" + c.Name + "\n" + device)
+	if c.ID != "" {
+		return []byte("encedo-bridge:v1\n" + c.ID + "\n" + c.Name + "\n" + device)
+	}
+	return []byte("encedo-bridge:v2\n" + c.Name + "\n" + device)
 }
 
 // KeyInfo is the HPKE info of the sealed key: what the message is for.
 const KeyInfo = "encedo-bridge wireguard key v1"
 
-// KeyDescr is the descr of the bridge's key in the PPA: how the key is found by the bridge's identifier.
+// KeyDescr is the descr of a bridge's key in the PPA, with a random id that tells one from another.
+// Its beginning is how the keys of bridges are found.
 func KeyDescr(id string) []byte { return []byte("ENCBRIDGE:" + id) }
 
 // NewConfig is the configuration before the setup: where to register, and how to pass traffic on.
@@ -257,9 +262,6 @@ func (c *Config) Save(path string) error {
 // passes without its private key: the PPA gives it at Connect.
 func (c *Config) Validate() error {
 	if m := c.Module; m != nil {
-		if c.ID == "" {
-			return errors.New("id: missing")
-		}
 		if _, err := keyHex(c.PublicKey); err != nil {
 			return fmt.Errorf("public_key: %w", err)
 		}

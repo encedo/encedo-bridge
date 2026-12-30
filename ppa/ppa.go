@@ -281,7 +281,7 @@ func Setup(ctx context.Context, m Module, login Login, url string, insecureTLS b
 	}
 
 	next := *c
-	next.ID, next.Name, next.PublicKey, next.PrivateKey = id, who.Bridge, public, ""
+	next.ID, next.Name, next.PublicKey, next.PrivateKey = "", who.Bridge, public, ""
 	next.Target = target
 	next.Module = &bridge.Module{URL: strings.TrimRight(url, "/"), Device: who.Device, KID: kid, InsecureTLS: insecureTLS}
 	sealed, err := m.HpkeSeal(ctx, token, kid, privRaw, hem.HpkeOpts{Info: []byte(bridge.KeyInfo), AAD: next.Binding()})

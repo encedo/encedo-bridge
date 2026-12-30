@@ -214,7 +214,6 @@ and the command line share it, and `-config <file>` names another one.
 
 ```json
 {
-  "id": "4f1c09d2a7b35e88",
   "name": "myppa.go.ence.do",
   "public_key": "rT0m…Wk8=",
   "module": {
@@ -234,11 +233,10 @@ and the command line share it, and `-config <file>` names another one.
 
 | Field | What it is for | Where it comes from |
 |---|---|---|
-| `id` | finds the bridge's key in the PPA | random, at the setup |
 | `name` | the name the PPA answers at | the PPA's attestation |
 | `public_key` | the bridge's WireGuard public key; the gateway knows the bridge by it | made at the setup |
 | `module.url` | where the PPA answers on this computer | entered at the setup |
-| `module.device` | the PPA's identity: another PPA at the same address is refused | the PPA's attestation |
+| `module.device` | which PPA this is: the fingerprint of the key it signs attestations with (40 hex digits; not its `eid`). Another PPA at the same address is refused | the PPA's attestation |
 | `module.kid` | the key in the PPA that opens the bridge's key | the PPA |
 | `module.enc`, `module.ct` | the bridge's WireGuard private key, sealed | the PPA |
 | `address` | the bridge's address in the tunnel | the gateway, at the registration |
@@ -255,15 +253,15 @@ These are written only when they differ from the default:
 | `keepalive` | `25` | seconds between keepalives, which hold the router's NAT mapping open; `0` turns them off |
 | `module.insecure_tls` | `false` | does not verify the PPA's certificate on the USB network; for a test module only |
 
-The file holds no usable secret: without the PPA and a login to it, the sealed key does not open. `id`, `name`
-and `module.device` are bound to the sealed key, so a file in which one of them was changed does not open
-either. An unknown field is an error.
+The file holds no usable secret: without the PPA and a login to it, the sealed key does not open. `name` and
+`module.device` are bound to the sealed key, so a file in which one of them was changed does not open either. An unknown field is an error.
+Files made before 0.9.0 also have an `id`; they keep working, and it has to stay in them.
 
 ### A configuration written by hand
 
 A bridge can also run with its key in the file, for a gateway that is set up by hand. `encedo-bridge genkey`
 makes the key pair, and [bridge.example.json](bridge.example.json) shows the fields: `private_key` instead of
-`id`, `public_key` and `module`. Such a bridge needs no login and comes back by itself when the PPA returns, but
+`public_key` and `module`. Such a bridge needs no login and comes back by itself when the PPA returns, but
 **anyone who can read the file has the bridge's key**.
 
 ## Security
