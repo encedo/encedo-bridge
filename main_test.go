@@ -229,7 +229,7 @@ func TestCommandLine(t *testing.T) {
 	for want, args := range map[string][]string{
 		"unknown command": {"status"},
 		"choose one":      {"run", "-phone", "-password"},
-		"no such file":    {"run"},
+		"bridge.json: ":   {"run"},
 		"give the PPA's":  {"setup"},
 		"not expected":    {"run", "extra"},
 	} {
