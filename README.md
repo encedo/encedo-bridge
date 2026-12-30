@@ -238,7 +238,8 @@ and the command line share it, and `-config <file>` names another one.
 | `module.url` | where the PPA answers on this computer | entered at the setup |
 | `module.device` | which PPA this is: the fingerprint of the key it signs attestations with (40 hex digits; not its `eid`). Another PPA at the same address is refused | the PPA's attestation |
 | `module.kid` | the key in the PPA that opens the bridge's key | the PPA |
-| `module.enc`, `module.ct` | the bridge's WireGuard private key, sealed | the PPA |
+| `module.ct` | the bridge's WireGuard private key, encrypted | the PPA, at the setup |
+| `module.enc` | what the PPA needs, with the key `kid`, to work out the secret that decrypts `ct` (the HPKE encapsulated key, ML-KEM-768) | the PPA, at the setup |
 | `address` | the bridge's address in the tunnel | the gateway, at the registration |
 | `gateway_public_key`, `gateway_endpoint` | the gateway's WireGuard key and its `host:port` | the gateway, at the registration |
 | `gateway_address` | the gateway's address in the tunnel, the only one let in | the gateway, at the registration |
