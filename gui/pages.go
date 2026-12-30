@@ -317,11 +317,12 @@ func (u *ui) statusPage() fyne.CanvasObject {
 	settings := widget.NewButtonWithIcon("", theme.SettingsIcon(), func() { u.go2(pageSettings) })
 	enable(settings, u.busy == "")
 	about := widget.NewButtonWithIcon("", theme.InfoIcon(), u.about)
-	bs := []fyne.CanvasObject{about, settings, widget.NewButton("Close", u.closeWindow)}
+	bs := []fyne.CanvasObject{widget.NewButton("Close", u.closeWindow)}
 	if v.action != "" {
 		bs = append(bs, primary(v.action, v.act))
 	}
-	return frame(container.NewVScroll(body), u.buttons(bs...))
+	// Icons on the left, buttons on the right.
+	return frame(container.NewVScroll(body), container.NewBorder(nil, nil, container.NewHBox(settings, about), nil, u.buttons(bs...)))
 }
 
 func (u *ui) ppaName() string {
