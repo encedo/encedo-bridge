@@ -461,7 +461,6 @@ func (u *ui) replacePage() fyne.CanvasObject {
 			u.protect(t, u.insecureTLS(t))
 		}
 	})
-	next.Importance = widget.DangerImportance
 	return frame(container.NewVScroll(body), u.buttons(widget.NewButton("Cancel", func() { u.go2(pageStatus) }), next))
 }
 
@@ -555,23 +554,22 @@ func (u *ui) advancedPage() fyne.CanvasObject {
 		rows = append(rows, row("Test PPA", value("certificate not verified")))
 	}
 	body := vbox(muted("Set by the setup. To look at, not to change."), form(rows...))
-	erase := widget.NewButton("Erase...", func() { u.go2(pageErase) })
+	erase := destructive("Erase...", func() { u.go2(pageErase) })
 	enable(erase, u.busy == "")
 	return frame(container.NewVScroll(body), u.buttons(erase, back))
 }
 
 // erasePage says what Erase does before it is done.
 func (u *ui) erasePage() fyne.CanvasObject {
-	body := vbox(heading("Erase this bridge?"))
+	body := vbox(container.NewBorder(nil, nil, widget.NewIcon(theme.NewErrorThemedResource(theme.WarningIcon())), nil, heading("Erase this bridge?")))
 	if u.cfg.Sealed() {
 		body.Add(wrapped(widget.NewLabel("The bridge's key is deleted from the PPA, and this program starts as new. Next, log in to the PPA to allow it.")))
 		body.Add(wrapped(widget.NewLabel("The PPA is off the internet until you set the bridge up again. Copies of the configuration file stop working too.")))
 	} else {
 		body.Add(wrapped(widget.NewLabel("The configuration is deleted, and this program starts as new.")))
 	}
-	body.Add(muted("This cannot be undone."))
-	next := widget.NewButton("Erase", u.erase)
-	next.Importance = widget.DangerImportance
+	body.Add(bold("This cannot be undone."))
+	next := destructive("Erase", u.erase)
 	return frame(container.NewVScroll(body), u.buttons(widget.NewButton("Cancel", func() { u.go2(pageAdvanced) }), next))
 }
 
@@ -705,6 +703,13 @@ func danger(s string) *widget.Label {
 func primary(s string, f func()) *widget.Button {
 	b := widget.NewButton(s, f)
 	b.Importance = widget.HighImportance
+	return b
+}
+
+// destructive is the button of what cannot be undone.
+func destructive(s string, f func()) *widget.Button {
+	b := widget.NewButton(s, f)
+	b.Importance = widget.DangerImportance
 	return b
 }
 
