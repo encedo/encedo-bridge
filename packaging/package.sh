@@ -19,7 +19,7 @@ for target in "$@"; do
 	linux)
 		chmod 755 "$BIN/encedo-bridge" "$BIN/encedo-bridge-gui"
 		for kind in deb rpm; do
-			go run github.com/goreleaser/nfpm/v2/cmd/nfpm@v2.49.2 package -f packaging/linux/nfpm.yaml -p "$kind" -t "$out/$name.$kind"
+			go run github.com/goreleaser/nfpm/v2/cmd/nfpm@v2.48.0 package -f packaging/linux/nfpm.yaml -p "$kind" -t "$out/$name.$kind"
 		done ;;
 	windows)
 		makensis -V2 "-DVERSION=$VERSION" "-DARCH=$ARCH" "-DBIN=$root/$BIN" "-DOUT=$out/$name-setup.exe" packaging/windows/installer.nsi ;;
