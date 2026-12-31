@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Builds "dist/Encedo Bridge.app" for Apple silicon and packs it into
 # dist/packages/encedo-bridge-<version>-macos-arm64.dmg (Xcode command line tools, go). The app is signed
-# ad hoc: a copy that was downloaded needs `xattr -dr com.apple.quarantine`.
+# ad hoc: a copy that was downloaded needs `xattr -dr com.apple.quarantine`. The workflow signs it for
+# a release.
 set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
@@ -16,7 +17,7 @@ export CGO_CFLAGS="-O2 -g -mmacosx-version-min=12.0" CGO_LDFLAGS="-mmacosx-versi
 
 work=$(mktemp -d)
 trap 'rm -r "${work:?}"' EXIT
-new="$work/dmg/Encedo Bridge.app"
+new="$work/Encedo Bridge.app"
 mkdir -p "$new/Contents/MacOS" "$new/Contents/Resources" "$work/icon.iconset" "$root/dist/packages"
 cp "$root/LICENSE" "$root/THIRD_PARTY_LICENSES.txt" "$new/Contents/Resources/"
 cp "$root/dist/bin/darwin-arm64/encedo-bridge-gui" "$new/Contents/MacOS/"
@@ -34,8 +35,6 @@ rm -rf "${root:?}/dist/Encedo Bridge.app"
 ditto "$new" "$app"
 echo "==> dist/Encedo Bridge.app"
 
-# The usual disk image: the app beside a link to Applications.
-ln -s /Applications "$work/dmg/Applications"
 dmg="$root/dist/packages/encedo-bridge-$version-macos-arm64.dmg"
-hdiutil create -quiet -ov -volname "Encedo Bridge" -srcfolder "$work/dmg" -format UDZO "$dmg"
+"$here/dmg.sh" "$app" "$dmg"
 echo "==> ${dmg#"$root"/}"

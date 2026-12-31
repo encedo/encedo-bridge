@@ -4,6 +4,7 @@
 ;
 ; Silent: setup.exe /S, "%LOCALAPPDATA%\Programs\Encedo Bridge\uninstall.exe" /S.
 ; The configuration (%AppData%\com.encedo.bridge) is never touched, not by the uninstaller either.
+; Paths have backslashes: makensis takes them on every system, slashes not on Windows.
 Unicode true
 !include MUI2.nsh
 !include LogicLib.nsh
@@ -77,12 +78,12 @@ FunctionEnd
 Section
   !insertmacro EndRunning
   SetOutPath "$INSTDIR"
-  File "${BIN}/encedo-bridge-gui.exe"
-  File "${BIN}/encedo-bridge.exe"
+  File "${BIN}\encedo-bridge-gui.exe"
+  File "${BIN}\encedo-bridge.exe"
   File "icon.ico"
-  File "../../README.md"
-  File "/oname=LICENSE.txt" "../../LICENSE"
-  File "../../THIRD_PARTY_LICENSES.txt"
+  File "..\..\README.md"
+  File "/oname=LICENSE.txt" "..\..\LICENSE"
+  File "..\..\THIRD_PARTY_LICENSES.txt"
   WriteUninstaller "$INSTDIR\uninstall.exe"
   CreateShortcut "$SMPROGRAMS\${NAME}.lnk" "$INSTDIR\encedo-bridge-gui.exe" "" "$INSTDIR\icon.ico"
 

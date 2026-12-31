@@ -78,7 +78,7 @@ They need no PPA, gateway or internet. On Linux the window's tests need the buil
 |---|---|---|
 | `packaging/build.sh` | the system it builds for | both programs in `dist/bin/<os>-<arch>/` |
 | `gui/macos/build.sh` | macOS, Apple silicon | the same, `dist/Encedo Bridge.app` and the `.dmg` |
-| `packaging/package.sh <os-arch>...` | Linux or macOS | `.deb`, `.rpm`, Windows `setup.exe` (needs `makensis`), command-line archives |
+| `packaging/package.sh <os-arch>...` | Linux or macOS (Windows for its own) | `.deb`, `.rpm`, Windows `setup.exe` (needs `makensis`), command-line archives |
 | `packaging/licences.sh` | any | `THIRD_PARTY_LICENSES.txt`; run it after a change of dependencies |
 
 All packages end up in `dist/packages/`. The [Build workflow](../.github/workflows/build.yml) does this on every push
@@ -90,9 +90,26 @@ Linux programs are built on Ubuntu 22.04, so they need glibc 2.35 or later.
 ## Releases
 
 1. Set the version in `version/version.go`; it is written nowhere else. Merge it and wait for a green build.
-2. Tag that commit `v<version>` and push the tag. The workflow checks that the tag names the version and puts the
-   packages with `SHA256SUMS` into a **draft** release.
-3. Try the packages from the draft, then publish it.
+2. Tag that commit `v<version>` and push the tag. The workflow checks that the tag names the version.
+3. Approve the signing when the run waits for it, once for Windows and once for macOS. The packages are then made,
+   tried on each system and put with `SHA256SUMS` into a **draft** release.
+4. Try the packages from the draft, then publish it.
 
-The packages are not signed yet. Signing (Developer ID and notarisation for macOS, Azure Artifact Signing for
-Windows) is to follow the setup of hem-ssh-agent.
+### Signing
+
+To try it without a release: **Actions > Build > Run workflow**, with *sign* ticked. Each system is signed only when
+its first variable below is set; otherwise its packages are made of the programs as built. A signing that fails stops
+the run, so nothing unsigned goes out by mistake. The setup and the values are those of hem-ssh-agent.
+
+In the repository's settings on GitHub, an **environment** named `release` with a required reviewer, and the values
+below. The variables belong to the repository or the organisation, not to the environment: they decide whether the
+job starts at all. The secrets can be in either.
+
+| | Windows: Azure Artifact Signing | macOS: Developer ID, notarised |
+|---|---|---|
+| Variables | `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID`, `TRUSTED_SIGNING_ENDPOINT`, `TRUSTED_SIGNING_ACCOUNT`, `TRUSTED_SIGNING_PROFILE` | `APPLE_SIGNING_IDENTITY` (`Developer ID Application: <company> (<team>)`), `APPLE_API_KEY` (the App Store Connect key's id), `APPLE_API_ISSUER` |
+| Secrets | none | `APPLE_CERTIFICATE` (the `.p12`, base64 on one line), `APPLE_CERTIFICATE_PASSWORD`, `APPLE_API_KEY_P8` (the text of the `.p8`) |
+| Elsewhere | in Azure, on the application that signs: a federated credential with the subject `repo:encedo/encedo-bridge:environment:release` | |
+
+Signed are the programs, the Windows installers and the macOS disk image; not the Windows uninstaller, which the
+installer writes on the person's computer, nor the Linux packages.
