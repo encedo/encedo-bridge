@@ -25,7 +25,7 @@ and a tray menu with the state, the one action it calls for, Open window and Qui
   offers *Load theirs* or *Save mine* when they changed meanwhile. The login is kept while the page is open.
 - **Logging in** (`gui/login.go`): a paired phone is asked, in a modal with the time left, *Use password* and
   *Cancel*; without one the password, in a modal.
-- **About** (`gui/about.go`): the version, the commit and the maker.
+- **About** (`gui/about.go`): the version, the commit (a link to the project on GitHub) and the maker.
 - Closing the window keeps the bridge working in the tray where the desktop has one. On a desktop without a
   tray, closing the window ends the program (it asks first while the bridge works). When the bridge ends by
   itself (the PPA unplugged) it says so at the tray icon.

@@ -15,13 +15,15 @@ func (u *ui) about() {
 	if commit == "" {
 		commit = "unknown"
 	}
-	maker := widget.NewHyperlinkWithStyle("rkv.pl", &url.URL{Scheme: "https", Host: "rkv.pl"}, fyne.TextAlignCenter, fyne.TextStyle{})
+	link := func(text, host, path string) *widget.Hyperlink {
+		return widget.NewHyperlinkWithStyle(text, &url.URL{Scheme: "https", Host: host, Path: path}, fyne.TextAlignCenter, fyne.TextStyle{})
+	}
 	var pop *widget.PopUp
 	pop = u.modal(appIcon, windowTitle, []fyne.CanvasObject{
 		centred(widget.NewLabel("Version " + version.Number)),
-		centred(muted("Commit " + commit)),
+		link("Commit "+commit, "github.com", "/encedo/encedo-bridge"),
 		centred(widget.NewLabel("RKV sp. z o.o.")),
-		maker,
+		link("rkv.pl", "rkv.pl", ""),
 	}, widget.NewButton("Close", func() { pop.Hide() }))
 	pop.Show()
 }
