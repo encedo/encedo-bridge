@@ -10,6 +10,7 @@ import (
 	"flag"
 	"fmt"
 	"log"
+	"net/netip"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -30,6 +31,7 @@ Its steps one by one:
   encedo-bridge setup       bind the bridge to the PPA (a new key, sealed to it) and register it at the gateway
   encedo-bridge register    register again: after a refusal, or when the gateway forgot the bridge
   encedo-bridge run         connect with a bridge that is set up; never sets one up
+  encedo-bridge access      show who can reach the PPA from the internet, or change it with -allow and -deny
   encedo-bridge version     print the version and the commit it was built from
   encedo-bridge genkey      a key pair for a configuration written by hand (the key is then in the file)
 
@@ -41,6 +43,10 @@ Options:
   -phone                    log in with the Encedo authenticator only
   -password                 log in with the password only
   -no-register              do not register at the gateway, it is set up by hand (setup)
+  -allow list               only these can reach the PPA: IPv4 addresses and subnets, comma-separated;
+                            "everyone" lifts the limit (access)
+  -deny list                these are always blocked, "none" for nobody (access)
+  -reload                   ask the gateway, not the copy in the configuration (access)
   -insecure-tls             do not verify the PPA's certificate; a test module only (first start, setup)
 
 Without -phone or -password a phone paired with the PPA is asked first, and the password when there is
@@ -58,7 +64,10 @@ type cli struct {
 	module   string
 	gateway  string
 	insecure bool
-	manual   bool // do not register
+	manual   bool    // do not register
+	allow    *string // access: the new lists, nil to leave one as it is
+	deny     *string
+	reload   bool
 	how      method
 }
 
@@ -253,6 +262,82 @@ func (x *cli) registerAgain(ctx context.Context) error {
 	return x.register(ctx, s, c)
 }
 
+// access shows who can reach the PPA, or changes it. Shown is the copy in the configuration, when there
+// is one: that takes no login. A list that is not given stays as the gateway has it now.
+func (x *cli) access(ctx context.Context) error {
+	c, err := bridge.ReadConfig(x.path)
+	if err != nil {
+		return err
+	}
+	if !c.Sealed() || c.Address == "" {
+		return errors.New("this bridge is not registered at the gateway: set it up first")
+	}
+	var allow, deny []netip.Prefix // checked before anybody is asked to log in
+	if x.allow != nil {
+		if allow, err = addressList(*x.allow, "everyone"); err != nil {
+			return fmt.Errorf("-allow: %w", err)
+		}
+	}
+	if x.deny != nil {
+		if deny, err = addressList(*x.deny, "none"); err != nil {
+			return fmt.Errorf("-deny: %w", err)
+		}
+	}
+	change := x.allow != nil || x.deny != nil
+	a, asOf, known := ppa.KnownAccess(c)
+	if change || x.reload || !known {
+		s := x.session(ctx, c)
+		defer s.close()
+		if x.allow == nil || x.deny == nil {
+			if a, err = ppa.GetAccess(ctx, s.m, s.login, c, x.post); err != nil {
+				return err
+			}
+		}
+		if x.allow != nil {
+			a.Allow = allow
+		}
+		if x.deny != nil {
+			a.Deny = deny
+		}
+		if change {
+			if a, err = ppa.SetAccess(ctx, s.m, s.login, c, x.post, a); err != nil {
+				return err
+			}
+		}
+		if err := c.Save(x.path); err != nil {
+			return err
+		}
+		asOf = c.Access.AsOf
+	}
+	show := func(title string, list []netip.Prefix, empty string) {
+		x.con.say("%s", title)
+		lines := ppa.Addresses(list)
+		if len(lines) == 0 {
+			lines = []string{empty}
+		}
+		for _, l := range lines {
+			x.con.say("  %s", l)
+		}
+	}
+	show(c.Name+" can be reached by:", a.Allow, "everyone")
+	show("Always blocked:", a.Deny, "none")
+	x.con.say("As the gateway said on %s.", asOf.Local().Format("2006-01-02 15:04"))
+	return nil
+}
+
+// addressList reads -allow and -deny; empty is the word for a list with nothing in it. No word and no
+// address is a mistake: an empty -allow would let everyone in.
+func addressList(typed, empty string) ([]netip.Prefix, error) {
+	if strings.TrimSpace(typed) == empty {
+		return nil, nil
+	}
+	list, err := ppa.ParseAddresses(strings.Split(typed, ","))
+	if err == nil && len(list) == 0 {
+		err = fmt.Errorf("give addresses, or %q", empty)
+	}
+	return list, err
+}
+
 // connect runs the bridge until ctx ends. s is a session that is open already, or nil.
 func (x *cli) connect(ctx context.Context, s *session, c *bridge.Config) error {
 	if s != nil {
@@ -307,7 +392,7 @@ func (x *cli) command(ctx context.Context, args []string) error {
 	fs.Usage = func() { fmt.Fprint(x.con.out, usage) }
 	var phone, password bool
 	switch name {
-	case "", "setup", "register", "run":
+	case "", "setup", "register", "run", "access":
 		fs.StringVar(&x.path, "config", "", "")
 		fs.BoolVar(&phone, "phone", false, "")
 		fs.BoolVar(&password, "password", false, "")
@@ -325,6 +410,11 @@ func (x *cli) command(ctx context.Context, args []string) error {
 		fs.StringVar(&x.module, "module", "", "")
 		fs.StringVar(&x.gateway, "gateway", "", "")
 		fs.BoolVar(&x.insecure, "insecure-tls", false, "")
+	}
+	if name == "access" {
+		fs.Func("allow", "", func(s string) error { x.allow = &s; return nil })
+		fs.Func("deny", "", func(s string) error { x.deny = &s; return nil })
+		fs.BoolVar(&x.reload, "reload", false, "")
 	}
 	if name == "setup" {
 		fs.BoolVar(&x.manual, "no-register", false, "")
@@ -362,6 +452,8 @@ func (x *cli) command(ctx context.Context, args []string) error {
 		return err
 	case "register":
 		return x.registerAgain(ctx)
+	case "access":
+		return x.access(ctx)
 	case "run":
 		c, err := bridge.LoadConfig(x.path)
 		if err != nil {

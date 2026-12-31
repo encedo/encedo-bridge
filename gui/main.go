@@ -59,6 +59,7 @@ type ui struct {
 	post        ppa.Post // how a registration reaches the gateway
 	// tokens are the PPA's, by scope: what was allowed for the setup or the registration also does for
 	// the Connect after it. None is kept once the bridge is unlocked, so a later Connect asks again.
+	// The Access page keeps them while it is open, for its Save.
 	// One action with the PPA runs at a time (busy), and only that action touches them.
 	tokens  map[string]string
 	lookSet bool   // the Appearance was changed since the last Save
@@ -224,13 +225,12 @@ func (u *ui) unlock() {
 		defer cancel()
 		m := u.dial(cfg.Module.URL, cfg.Module.InsecureTLS)
 		l := u.newLogin(ctx, m, "To unlock the bridge.", phoneNote(cfg.Name))
-		kept := len(u.tokens) > 0
-		private, err := ppa.Unlock(ctx, m, ppa.Keep(l.token, u.tokens), &cfg)
+		var private string
+		err := u.withTokens(l, func(login ppa.Login) (err error) {
+			private, err = ppa.Unlock(ctx, m, login, &cfg)
+			return err
+		})
 		clear(u.tokens)
-		var he *hem.HemError
-		if kept && errors.As(err, &he) && (he.Status == 401 || he.Status == 403) {
-			private, err = ppa.Unlock(ctx, m, l.token, &cfg) // the PPA no longer takes the kept token
-		}
 		l.close()
 		u.do(func() {
 			u.setBusy("")
@@ -242,6 +242,19 @@ func (u *ui) unlock() {
 			u.start(cfg, ppa.Probe(m))
 		})
 	}()
+}
+
+// withTokens does something with the PPA with the tokens that are kept, and once more with a new login
+// when the PPA no longer takes them.
+func (u *ui) withTokens(l *login, do func(ppa.Login) error) error {
+	kept := len(u.tokens) > 0
+	err := do(ppa.Keep(l.token, u.tokens))
+	var he *hem.HemError
+	if kept && errors.As(err, &he) && (he.Status == 401 || he.Status == 403) {
+		clear(u.tokens)
+		err = do(ppa.Keep(l.token, u.tokens))
+	}
+	return err
 }
 
 // protect binds the configuration to the PPA at url: a new key, sealed to the module.

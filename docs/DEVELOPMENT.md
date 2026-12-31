@@ -18,8 +18,11 @@ and a tray menu with the state, the one action it calls for, Open window and Qui
 - **Set up**: the PPA's address and the gateway's (Encedo's unless changed), then a login. A PPA that has a
   bridge's key already leads to a page that says so, before anything is made (*Replace* or *Cancel*).
 - **Settings**: the PPA, the appearance, forwarding of plain HTTP (off by default), start at login (macOS: a LaunchAgent with `-background`), *Set up
-  again...*, *Advanced...* (the configuration, read-only, and *Erase...*: the key deleted from the PPA, then the
+  again...*, *Access...*, *Advanced...* (the configuration, read-only, and *Erase...*: the key deleted from the PPA, then the
   program as new) and *Show log*.
+- **Access** (`gui/access.go`): everyone or only the listed addresses, and the blocked ones. It opens with the copy in
+  the configuration; the first time, and with *Reload*, it asks the gateway. *Save* reads the gateway's lists, and
+  offers *Load theirs* or *Save mine* when they changed meanwhile. The login is kept while the page is open.
 - **Logging in** (`gui/login.go`): a paired phone is asked, in a modal with the time left, *Use password* and
   *Cancel*; without one the password, in a modal.
 - **About** (`gui/about.go`): the version, the commit and the maker.
@@ -42,12 +45,17 @@ The look (palette, one window per user, the tray check on Linux) comes from ence
 
 ## The gateway's interface
 
-Two calls to `gateway_api`, JSON over HTTPS (`Register` in `ppa/ppa.go`):
+Calls to `gateway_api`, JSON over HTTPS (`prove` and `Register` in `ppa/ppa.go`, `ppa/access.go`):
 
 | Call | Sent | Answer |
 |---|---|---|
 | `POST /bridge/challenge` | the bridge's public key; the PPA's sealing key | a one-time challenge |
 | `POST /bridge/register` | the public key, the module's attestation (blocks `host`, `device`, `key`) | the tunnel address; the gateway's key, endpoint and tunnel address |
+| `POST /bridge/acl/challenge` | the same as for a registration, and `action`: `get`, or `set` with `allow` and `deny` | a one-time challenge for just that |
+| `POST /bridge/acl` | the same action and lists, the module's attestation | the name and its lists, as the gateway keeps them |
+
+An empty `allow` lets everyone in, so a list that cannot be read is an error and never an empty list. A list holds up
+to 256 IPv4 addresses or subnets. The gateway takes 10 requests a minute from one address.
 
 A registration waits for the first tunnel: the gateway turns the name on after it has seen the attested certificate
 through it, and drops a registration that stays unused for an hour. An active one is dropped after 90 days without a

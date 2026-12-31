@@ -4,6 +4,7 @@ package ppatest
 import (
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"fmt"
 	"strings"
 	"sync"
@@ -171,4 +172,61 @@ func (f *Fake) SetStatus(status map[string]interface{}, err error) {
 func (f *Fake) Clone() *Fake {
 	return &Fake{Password: f.Password, Device: f.Device, Hostname: f.Hostname, AllowBridge: f.AllowBridge, ClockSet: f.ClockSet,
 		Status: f.Status, StatusErr: f.StatusErr, Keys: f.Keys, sealed: f.sealed}
+}
+
+// Gateway stands in for the gateway's lists of who can reach a name. Post is a ppa.Post.
+type Gateway struct {
+	Name        string
+	Allow, Deny []string
+	Asked       []string // the actions answered: get, set
+	// Status and Reason, when set, refuse every request.
+	Status int
+	Reason string
+
+	mu     sync.Mutex
+	asking string // what the challenge was given for
+}
+
+// Post answers /bridge/acl/challenge with a challenge of the gateway's own, and /bridge/acl when it
+// asks for just what the challenge was given for.
+func (g *Gateway) Post(_ context.Context, url string, body []byte) (int, []byte, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.Status != 0 {
+		return g.Status, []byte(fmt.Sprintf(`{"error":%q}`, g.Reason)), nil
+	}
+	var r struct {
+		Action      string    `json:"action"`
+		Allow       *[]string `json:"allow"`
+		Deny        *[]string `json:"deny"`
+		PublicKey   string    `json:"public_key"`
+		Attestation string    `json:"attestation"`
+	}
+	bad := func(why string) (int, []byte, error) { return 400, []byte(`{"error":"` + why + `"}`), nil }
+	if err := json.Unmarshal(body, &r); err != nil {
+		return bad("not JSON")
+	}
+	set := r.Action == "set"
+	if (!set && r.Action != "get") || r.PublicKey == "" || (r.Allow != nil) != set || (r.Deny != nil) != set {
+		return bad("action and lists")
+	}
+	what := r.Action
+	if set {
+		what = fmt.Sprint(*r.Allow, *r.Deny)
+	}
+	if strings.HasSuffix(url, "/bridge/acl/challenge") {
+		g.asking = what
+		b := base64.StdEncoding.EncodeToString(make([]byte, 32))
+		return 200, []byte(fmt.Sprintf(`{"challenge":%q,"expires":300,"bind":%q}`, b, b)), nil
+	}
+	if !strings.HasSuffix(url, "/bridge/acl") || r.Attestation == "" || g.asking != what {
+		return bad("not what the challenge was given for")
+	}
+	g.asking = ""
+	g.Asked = append(g.Asked, r.Action)
+	if set {
+		g.Allow, g.Deny = *r.Allow, *r.Deny
+	}
+	reply, _ := json.Marshal(map[string]any{"name": g.Name, "allow": append([]string{}, g.Allow...), "deny": append([]string{}, g.Deny...)})
+	return 200, reply, nil
 }

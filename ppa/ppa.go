@@ -3,6 +3,7 @@
 //
 //	Setup     makes the key in the module, seals a new WireGuard key to it and fills the configuration
 //	Register  registers the bridge at the gateway with the module's attestation
+//	GetAccess, SetAccess  who can reach the PPA's name: kept and enforced by the gateway (access.go)
 //	Unlock    logs in, checks that it is the same module and name, and opens the WireGuard key
 //	Probe     watches the module while the bridge runs: gone or restarted ends the bridge
 package ppa
@@ -283,6 +284,7 @@ func Setup(ctx context.Context, m Module, login Login, url string, insecureTLS b
 	next := *c
 	next.ID, next.Name, next.PublicKey, next.PrivateKey = "", who.Bridge, public, ""
 	next.Target = target
+	next.Access = nil // of the name before
 	next.Module = &bridge.Module{URL: strings.TrimRight(url, "/"), Device: who.Device, KID: kid, InsecureTLS: insecureTLS}
 	sealed, err := m.HpkeSeal(ctx, token, kid, privRaw, hem.HpkeOpts{Info: []byte(bridge.KeyInfo), AAD: next.Binding()})
 	wipe(privRaw)
@@ -438,13 +440,12 @@ type Registration struct {
 	GatewayPublicKey string `json:"gateway_public_key"`
 	GatewayEndpoint  string `json:"gateway_endpoint"`
 	GatewayAddress   string `json:"gateway_address"`
-	Error            string `json:"error"`
 	// Proof: the registration answered a challenge of the attestation service, with the module's
 	// proof that it holds the key sealing the bridge's key; false: the gateway's own challenge.
 	Proof bool `json:"-"`
 }
 
-// Post sends a registration request to the gateway. HTTPPost is the real one.
+// Post sends a request to the gateway. HTTPPost is the real one.
 type Post func(ctx context.Context, url string, body []byte) (status int, reply []byte, err error)
 
 // HTTPPost posts JSON over HTTPS with the system's trust: the gateway's own certificate says who it is.
@@ -463,6 +464,127 @@ func HTTPPost(ctx context.Context, url string, body []byte) (int, []byte, error)
 	return resp.StatusCode, reply, err
 }
 
+// gatewayError is a refusal of the gateway: its HTTP status and its reason.
+type gatewayError struct {
+	status int
+	reason string
+}
+
+func (e *gatewayError) Error() string {
+	if e.reason == "" {
+		return fmt.Sprintf("HTTP %d", e.status)
+	}
+	return e.reason
+}
+
+// ask sends one request to the gateway and reads its answer into out.
+func ask(ctx context.Context, post Post, url string, request map[string]any, out any) error {
+	body, err := json.Marshal(request)
+	if err != nil {
+		return err
+	}
+	status, reply, err := post(ctx, url, body)
+	if err != nil {
+		return fmt.Errorf("the gateway did not answer: %w", err)
+	}
+	if status != http.StatusOK || json.Unmarshal(reply, out) != nil {
+		var said struct {
+			Error string `json:"error"`
+		}
+		json.Unmarshal(reply, &said)
+		return &gatewayError{status, said.Error}
+	}
+	return nil
+}
+
+// prove makes a request the gateway takes from the owner of the module only: say, with the module's
+// attestation that answers the challenge at path. proven: the challenge was the attestation
+// service's, and the module proved that it holds the key sealing the bridge's key.
+//
+// bound is what the attestation binds when the gateway makes the challenge itself; nil: what the
+// gateway says, which then stands for all of say.
+func prove(ctx context.Context, m Module, login Login, c *bridge.Config, post Post, path string, say map[string]any, bound []byte) (request map[string]any, proven bool, err error) {
+	mod := c.Module
+	if mod == nil {
+		return nil, false, errors.New("this configuration is not bound to a PPA: set the bridge up first")
+	}
+	api, err := url.Parse(c.GatewayAPI)
+	if err != nil || api.Scheme != "https" || api.Hostname() == "" {
+		return nil, false, errors.New("gateway_api: not an https address")
+	}
+	token, err := login(ctx, "keymgmt:use:"+mod.KID)
+	if err != nil {
+		return nil, false, fmt.Errorf("login to the module: %w", err)
+	}
+	// A challenge first: the attestation then answers this one request, so it cannot have been made
+	// beforehand or be used again. Told which key seals the bridge's key, the gateway takes the
+	// challenge from the attestation service, which then also checks that the module holds that key;
+	// otherwise, or when the service gives none, the gateway makes the challenge itself.
+	want := map[string]any{"public_key": c.PublicKey}
+	request = map[string]any{"public_key": c.PublicKey}
+	for k, v := range say {
+		want[k], request[k] = v, v
+	}
+	if key, err := m.GetPubKey(ctx, token, mod.KID); err == nil && len(key.PubKey) > 0 {
+		want["kid"], want["key_type"], want["pubkey"] = mod.KID, sealKeyType(key.Type), base64.StdEncoding.EncodeToString(key.PubKey)
+	}
+	var given struct {
+		Challenge string `json:"challenge"`
+		Bind      string `json:"bind"`
+		Request   *struct {
+			Nonce   string `json:"nonce"`
+			Aud     string `json:"aud"`
+			KID     string `json:"kid"`
+			PopArgs struct {
+				Enc string `json:"enc"`
+			} `json:"pop_args"`
+		} `json:"request"`
+	}
+	if err := ask(ctx, post, gatewayURL(c, path), want, &given); err != nil {
+		var refused *gatewayError
+		if errors.As(err, &refused) {
+			err = fmt.Errorf("the gateway gave no challenge: %w", err)
+		}
+		return nil, false, err
+	}
+	opts := hem.AttestOpts{Aud: api.Hostname(), Scope: []string{"host", "device", "key"}, KID: mod.KID}
+	if r := given.Request; r != nil {
+		// The service's challenge: its nonce binds the request, and the module proves it holds
+		// the sealing key. Nothing but the request for this key and this gateway is passed on.
+		nonce, nerr := base64.StdEncoding.DecodeString(r.Nonce)
+		enc, eerr := base64.StdEncoding.DecodeString(r.PopArgs.Enc)
+		if nerr != nil || eerr != nil || len(nonce) < 32 || len(nonce) > 64 || len(enc) == 0 || r.Aud != opts.Aud || !strings.EqualFold(r.KID, mod.KID) || !challengeID.MatchString(given.Challenge) {
+			return nil, false, errors.New("the gateway gave no challenge: not a request for this bridge")
+		}
+		opts.Nonce, opts.Pop = nonce, &hem.AttestPop{Enc: enc}
+		request["challenge"] = given.Challenge
+		proven = true
+	} else {
+		challenge, cerr := base64.StdEncoding.DecodeString(given.Challenge)
+		if bound == nil {
+			bound, _ = base64.StdEncoding.DecodeString(given.Bind)
+		}
+		if cerr != nil || len(challenge) != 32 || len(bound) != 32 {
+			return nil, false, errors.New("the gateway gave no challenge: not a challenge")
+		}
+		opts.Nonce = append(challenge, bound...)
+	}
+	jwt, err := m.Attest(ctx, token, opts)
+	if err != nil {
+		return nil, false, fmt.Errorf("the module gave no attestation: %w", err)
+	}
+	request["attestation"] = jwt
+	// The device certificate lets the verifier check a module it has no record of yet.
+	if dev, err := m.GetAttestation(ctx, token, nil); err == nil && len(dev.Crt) > 0 {
+		request["crt"] = base64.StdEncoding.EncodeToString(dev.Crt)
+	}
+	return request, proven, nil
+}
+
+func gatewayURL(c *bridge.Config, path string) string {
+	return strings.TrimRight(c.GatewayAPI, "/") + path
+}
+
 // Register registers the bridge at the gateway with the module's attestation, and puts the tunnel
 // address and the gateway's own settings the gateway answers with in the configuration.
 //
@@ -476,100 +598,23 @@ func HTTPPost(ctx context.Context, url string, body []byte) (int, []byte, error)
 // the tunnel (within about a minute).
 func Register(ctx context.Context, m Module, login Login, c *bridge.Config, post Post) (Registration, error) {
 	var reg Registration
-	mod := c.Module
-	if mod == nil {
-		return reg, errors.New("this configuration is not bound to a PPA: set the bridge up first")
-	}
-	api, err := url.Parse(c.GatewayAPI)
-	if err != nil || api.Scheme != "https" || api.Hostname() == "" {
-		return reg, errors.New("gateway_api: not an https address")
-	}
 	pubRaw, err := base64.StdEncoding.DecodeString(c.PublicKey)
 	if err != nil || len(pubRaw) != 32 {
 		return reg, errors.New("public_key: not a WireGuard key")
 	}
-	token, err := login(ctx, "keymgmt:use:"+mod.KID)
+	key := sha256.Sum256(pubRaw)
+	request, proven, err := prove(ctx, m, login, c, post, "/bridge/challenge", nil, key[:])
 	if err != nil {
-		return reg, fmt.Errorf("login to the module: %w", err)
+		return reg, err
 	}
-	// A challenge first: the attestation then answers this one request, so it cannot have been made
-	// beforehand or be used again. Told which key seals the bridge's key, the gateway takes the
-	// challenge from the attestation service, which then also checks that the module holds that key;
-	// otherwise, or when the service gives none, the gateway makes the challenge itself.
-	base := strings.TrimRight(c.GatewayAPI, "/")
-	want := map[string]string{"public_key": c.PublicKey}
-	if key, err := m.GetPubKey(ctx, token, mod.KID); err == nil && len(key.PubKey) > 0 {
-		want["kid"], want["key_type"], want["pubkey"] = mod.KID, sealKeyType(key.Type), base64.StdEncoding.EncodeToString(key.PubKey)
-	}
-	ask, _ := json.Marshal(want)
-	status, reply, err := post(ctx, base+"/bridge/challenge", ask)
-	if err != nil {
-		return reg, fmt.Errorf("the gateway did not answer: %w", err)
-	}
-	var given struct {
-		Challenge string `json:"challenge"`
-		Request   *struct {
-			Nonce   string `json:"nonce"`
-			Aud     string `json:"aud"`
-			KID     string `json:"kid"`
-			PopArgs struct {
-				Enc string `json:"enc"`
-			} `json:"pop_args"`
-		} `json:"request"`
-		Error string `json:"error"`
-	}
-	if json.Unmarshal(reply, &given) != nil || status != http.StatusOK {
-		why := given.Error
-		if why == "" {
-			why = fmt.Sprintf("HTTP %d", status)
+	if err := ask(ctx, post, gatewayURL(c, "/bridge/register"), request, &reg); err != nil {
+		var refused *gatewayError
+		if errors.As(err, &refused) {
+			err = fmt.Errorf("the gateway refused the registration: %w", err)
 		}
-		return reg, fmt.Errorf("the gateway gave no challenge: %s", why)
+		return reg, err
 	}
-	opts := hem.AttestOpts{Aud: api.Hostname(), Scope: []string{"host", "device", "key"}, KID: mod.KID}
-	request := map[string]string{"public_key": c.PublicKey}
-	if r := given.Request; r != nil {
-		// The service's challenge: its nonce binds the WireGuard key, and the module proves it holds
-		// the sealing key. Nothing but the request for this key and this gateway is passed on.
-		nonce, nerr := base64.StdEncoding.DecodeString(r.Nonce)
-		enc, eerr := base64.StdEncoding.DecodeString(r.PopArgs.Enc)
-		if nerr != nil || eerr != nil || len(nonce) < 32 || len(nonce) > 64 || len(enc) == 0 || r.Aud != opts.Aud || !strings.EqualFold(r.KID, mod.KID) || !challengeID.MatchString(given.Challenge) {
-			return reg, errors.New("the gateway gave no challenge: not a request for this bridge")
-		}
-		opts.Nonce, opts.Pop = nonce, &hem.AttestPop{Enc: enc}
-		request["challenge"] = given.Challenge
-		reg.Proof = true
-	} else {
-		challenge, cerr := base64.StdEncoding.DecodeString(given.Challenge)
-		if cerr != nil || len(challenge) != 32 {
-			return reg, errors.New("the gateway gave no challenge: not a challenge")
-		}
-		// nonce = the gateway's challenge (32 B) || SHA-256 of the WireGuard public key (32 B)
-		key := sha256.Sum256(pubRaw)
-		opts.Nonce = append(challenge, key[:]...)
-	}
-	jwt, err := m.Attest(ctx, token, opts)
-	if err != nil {
-		return reg, fmt.Errorf("the module gave no attestation: %w", err)
-	}
-	request["attestation"] = jwt
-	// The device certificate lets the verifier check a module it has no record of yet.
-	if dev, err := m.GetAttestation(ctx, token, nil); err == nil && len(dev.Crt) > 0 {
-		request["crt"] = base64.StdEncoding.EncodeToString(dev.Crt)
-	}
-	body, _ := json.Marshal(request)
-	status, reply, err = post(ctx, base+"/bridge/register", body)
-	if err != nil {
-		return reg, fmt.Errorf("the gateway did not answer: %w", err)
-	}
-	proof := reg.Proof
-	err = json.Unmarshal(reply, &reg)
-	if reg.Proof = proof; err != nil || status != http.StatusOK {
-		why := reg.Error
-		if why == "" {
-			why = fmt.Sprintf("HTTP %d", status)
-		}
-		return reg, fmt.Errorf("the gateway refused the registration: %s", why)
-	}
+	reg.Proof = proven
 	if reg.Name != c.Name || reg.Address == "" || reg.GatewayPublicKey == "" || reg.GatewayEndpoint == "" || reg.GatewayAddress == "" {
 		return reg, errors.New("the gateway's answer is not for this bridge")
 	}

@@ -68,6 +68,15 @@ type Config struct {
 	Keepalive        int     `json:"keepalive"`                    // seconds; keeps the NAT mapping open
 	Target           string  `json:"target,omitempty"`             // the PPA's IP address on its USB network, looked up at the setup
 	Ports            []int   `json:"ports"`                        // TCP ports passed on, same number on both sides
+	Access           *Access `json:"access,omitempty"`             // a copy of what the gateway keeps
+}
+
+// Access is who can reach the bridge's name, as the gateway last said. The gateway keeps the lists and
+// enforces them; the copy is there to be looked at without a login and a request.
+type Access struct {
+	Allow []string  `json:"allow"` // IPv4 addresses and subnets; empty: everyone
+	Deny  []string  `json:"deny"`
+	AsOf  time.Time `json:"as_of"`
 }
 
 // Module binds a configuration to one PPA: the WireGuard key is sealed (HPKE) to a key that never

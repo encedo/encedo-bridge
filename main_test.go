@@ -44,6 +44,7 @@ type bench struct {
 	// hidden counts the password prompts.
 	hidden  int
 	refused bool // the gateway refuses to register
+	lists   ppatest.Gateway
 }
 
 func newBench(t *testing.T) *bench {
@@ -71,7 +72,10 @@ func (b *bench) do(tty bool, typed string, args ...string) error {
 			return []byte("pw"), nil
 		}},
 		dial: func(string, bool) ppa.Module { return b.m },
-		post: func(_ context.Context, url string, _ []byte) (int, []byte, error) {
+		post: func(ctx context.Context, url string, body []byte) (int, []byte, error) {
+			if strings.Contains(url, "/bridge/acl") {
+				return b.lists.Post(ctx, url, body)
+			}
 			if strings.HasSuffix(url, "/challenge") {
 				reply, _ := json.Marshal(map[string][]byte{"challenge": make([]byte, 32)})
 				return 200, reply, nil
@@ -244,4 +248,47 @@ func TestCommandLine(t *testing.T) {
 	if err := b.do(true, "", "-module", "https://other.ence.do"); err == nil || !strings.Contains(err.Error(), "already set up") {
 		t.Errorf("-module with a bridge that is set up: %v", err)
 	}
+}
+
+// The first look asks the gateway, the next ones the configuration; a list not given stays.
+func TestAccess(t *testing.T) {
+	b := newBench(t)
+	if err := b.do(true, "", "access"); err == nil {
+		t.Fatal("access without a bridge")
+	}
+	b.ok(b.do(true, "", "setup", "-module", "krzysztof.ence.do"))
+	b.lists = ppatest.Gateway{Name: "krzysztof.go.ence.do", Deny: []string{"192.0.2.15/32"}}
+	says := func(asked string, words ...string) {
+		t.Helper()
+		if got := strings.Join(b.lists.Asked, ","); got != asked {
+			t.Fatalf("asked the gateway: %q, want %q", got, asked)
+		}
+		for _, w := range words {
+			if !strings.Contains(b.out.String(), w) {
+				t.Fatalf("no %q in:\n%s", w, b.out.String())
+			}
+		}
+		b.lists.Asked = nil
+	}
+	b.ok(b.do(true, "", "access"))
+	says("get", "  everyone\n", "  192.0.2.15\n")
+	b.logins("keymgmt:use:" + kid1)
+	b.ok(b.do(true, "", "access"))
+	says("", "  everyone\n", "  192.0.2.15\n")
+	b.logins("")
+	b.ok(b.do(true, "", "access", "-allow", "203.0.113.7, 198.51.100.0/24"))
+	says("get,set", "  203.0.113.7\n  198.51.100.0/24\n", "  192.0.2.15\n")
+	b.ok(b.do(true, "", "access", "-allow", "everyone", "-deny", "none"))
+	says("set", "  everyone\n", "  none\n")
+	b.lists.Deny = []string{"192.0.2.99/32"} // by the administrator
+	b.ok(b.do(true, "", "access", "-reload"))
+	says("get", "  192.0.2.99\n")
+	for _, bad := range []string{"", " , ", "none", "10.0.0.300"} { // none of these may let everyone in
+		if err := b.do(true, "", "access", "-allow", bad); err == nil || len(b.f.Logins) != 0 {
+			t.Errorf("-allow %q: %v", bad, err)
+		}
+	}
+	says("")
+	b.ok(b.do(true, "", "run")) // the file with the copy still works
+	b.connected()
 }

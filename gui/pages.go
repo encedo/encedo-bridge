@@ -3,7 +3,7 @@ package main
 // The window and the tray menu, by hem-ssh-agent's model. The tray menu says the state, offers the
 // one action it calls for, Open window and Quit. The window has one size and shows one page at a
 // time, each with one job: Status, Set up, Replace (the PPA has a bridge already), Settings,
-// Advanced and Log.
+// Access, Advanced and Log.
 //
 // The pages are drawn again from the state on every change (render); the fields a person types
 // into are made once and kept, so a redraw never loses what was typed.
@@ -48,6 +48,7 @@ const (
 	pageSettings
 	pageAdvanced
 	pageErase
+	pageAccess
 	pageLog
 )
 
@@ -63,6 +64,8 @@ type pages struct {
 	look    *widget.Select // Settings: Appearance
 	http    *widget.Check  // Settings: pass on plain HTTP too
 	atLogin *widget.Check  // Settings: start at login (macOS)
+
+	accessPages // Access (access.go)
 
 	old  []ppa.BridgeKey // Replace: the bridges the PPA has already
 	live *widget.Label   // Status: what changes every second
@@ -94,6 +97,7 @@ func (u *ui) build() {
 	}
 	u.http = widget.NewCheck("", nil)
 	u.atLogin = widget.NewCheck("", nil)
+	u.buildAccess()
 	u.win.SetFixedSize(true)
 	u.win.Resize(fyne.NewSize(winW, winH))
 	u.win.SetCloseIntercept(u.closeWindow)
@@ -145,7 +149,11 @@ func (u *ui) go2(p page) {
 		u.http.SetChecked(u.cfg.ForwardsHTTP())
 		u.atLogin.SetChecked(autostartOn())
 	}
+	leaving := u.page == pageAccess && p != pageAccess
 	u.page, u.problem, u.message = p, "", ""
+	if leaving {
+		u.leaveAccess()
+	}
 	u.render()
 	if p == pageSetup {
 		u.win.Canvas().Focus(u.addr)
@@ -269,6 +277,8 @@ func (u *ui) render() {
 		title, c = "Advanced", u.advancedPage()
 	case pageErase:
 		title, c = "Erase", u.erasePage()
+	case pageAccess:
+		title, c = "Access", u.accessPage()
 	case pageLog:
 		title, c = "Log", u.logPage()
 	default:
@@ -486,17 +496,27 @@ func (u *ui) settingsPage() fyne.CanvasObject {
 	}
 	again := widget.NewButton("Set up again...", func() { u.go2(pageSetup) })
 	advanced := widget.NewButton("Advanced...", func() { u.go2(pageAdvanced) })
-	enable(again, !u.running())
+	access := widget.NewButton("Access...", u.openAccess)
+	back := widget.NewButton("Back", func() { u.go2(pageStatus) })
+	save := primary("Save", u.onSaveSettings)
+	showLog := widget.NewButton("Show log", func() { u.go2(pageLog) })
+	idle := u.busy == ""
+	enable(again, idle && !u.running())
+	enable(access, idle && u.cfg.Sealed() && u.cfg.Address != "")
+	for _, b := range []disabler{advanced, showLog, back, save} {
+		enable(b, idle)
+	}
 	body := vbox(form(rows...), gap(theme.Padding()*3),
-		container.NewHBox(again, advanced, widget.NewButton("Show log", func() { u.go2(pageLog) })))
-	if u.running() {
+		container.NewHBox(again, access, advanced, showLog))
+	if !idle {
+		body.Add(muted(u.busy + "..."))
+	} else if u.running() {
 		body.Add(muted("Disconnect to set the bridge up again."))
 	}
 	if u.problem != "" {
 		body.Add(danger(u.problem))
 	}
-	return frame(container.NewVScroll(body), u.buttons(
-		widget.NewButton("Back", func() { u.go2(pageStatus) }), primary("Save", u.onSaveSettings)))
+	return frame(container.NewVScroll(body), u.buttons(back, save))
 }
 
 func (u *ui) onSaveSettings() {

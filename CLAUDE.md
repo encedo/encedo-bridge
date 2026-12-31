@@ -25,9 +25,10 @@ The root and `gui/` are separate modules: run the tests in both.
 |---|---|
 | `bridge/bridge.go` | `Config` (the file, its defaults, `Validate`, `Save`), `ConfigPath`, `Run` (tunnel and forwarding) |
 | `ppa/ppa.go` | `Setup`, `Register`, `Unlock`, `Probe`, `DeleteBridgeKey`; the PPA through `hem-sdk-go` |
-| `ppa/ppatest/` | a stand-in PPA for the tests of both programs |
+| `ppa/access.go` | who can reach the PPA: the gateway's lists and their copy in the configuration |
+| `ppa/ppatest/` | a stand-in PPA and the gateway's lists for the tests of both programs |
 | `main.go`, `login.go` | the command line and its logins |
-| `gui/main.go` | the window's state and actions; `gui/pages.go` the pages; `gui/login.go` the dialogs |
+| `gui/main.go` | the window's state and actions; `gui/pages.go` the pages; `gui/access.go` the Access page; `gui/login.go` the dialogs |
 | `version/version.go` | the version |
 
 A change of behaviour belongs in `bridge/` or `ppa/`, so that both programs get it.

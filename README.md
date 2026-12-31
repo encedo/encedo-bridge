@@ -56,6 +56,10 @@ The program stays in the system tray (the menu bar on a Mac) when its window is 
 **Logging in.** When a phone is paired with the PPA, the login is approved in the Encedo authenticator;
 **Use password** takes the password instead. Without a paired phone the password is asked for at once.
 
+**Who can reach the PPA.** Everyone, until you say otherwise: **Settings > Access...** limits it to the IPv4
+addresses and subnets you list, and blocks the ones you never want. A blocked address stays out even when it is
+allowed as well. See [Who can reach the PPA](#who-can-reach-the-ppa).
+
 **One bridge for a PPA.** The PPA's name leads to one tunnel, so do not run the same configuration on two
 computers at once.
 
@@ -83,6 +87,7 @@ logs in and connects, until interrupted (Ctrl+C). It uses the same configuration
 | `encedo-bridge setup` | bind the bridge to the PPA (a new key) and register it |
 | `encedo-bridge register` | register again |
 | `encedo-bridge run` | connect with a bridge that is set up; never sets one up |
+| `encedo-bridge access` | show who can reach the PPA, or change it: `-allow 203.0.113.7,198.51.100.0/24`, `-deny 192.0.2.15`; `-allow everyone` and `-deny none` empty a list |
 | `encedo-bridge genkey` | a key pair for a [configuration written by hand](#a-configuration-written-by-hand) |
 | `encedo-bridge version` | the version and the commit it was built from |
 
@@ -193,6 +198,16 @@ The login of a setup or a registration also does for the first Connect after it,
 Connect takes a new login. The gateway is not told about the end; a browser that tries the
 address afterwards waits up to 10 seconds before it fails.
 
+### Who can reach the PPA
+
+The gateway keeps two lists for the PPA's name, allowed and blocked, and enforces them: it is the only part that sees
+a visitor's address. It takes a change from the owner of the PPA only, with an attestation as at the registration,
+bound to the very lists that are sent. The lists stay when the bridge is registered again.
+
+The bridge keeps a copy in its configuration file, so looking at the lists takes no login and no request. The
+gateway's administrator can change them too. **Reload** (`-reload`) asks the gateway, and saving in the window reads
+its lists first: when they are not the ones you started from, you choose which to keep.
+
 ### A connection from the internet
 
 1. The browser opens `https://<name>.go.ence.do`, which leads to the gateway.
@@ -244,6 +259,7 @@ and the command line share it, and `-config <file>` names another one.
 | `gateway_public_key`, `gateway_endpoint` | the gateway's WireGuard key and its `host:port` | the gateway, at the registration |
 | `gateway_address` | the gateway's address in the tunnel, the only one let in | the gateway, at the registration |
 | `target` | the PPA's IP address on the USB network | DNS, at the setup |
+| `access` | a copy of [who can reach the PPA](#who-can-reach-the-ppa), and when it was read (`as_of`); written once it has been looked at. Changing it here changes nothing at the gateway | the gateway |
 
 These are written only when they differ from the default:
 
@@ -255,7 +271,8 @@ These are written only when they differ from the default:
 | `module.insecure_tls` | `false` | does not verify the PPA's certificate on the USB network; for a test module only |
 
 The file holds no usable secret: without the PPA and a login to it, the sealed key does not open. `name` and
-`module.device` are bound to the sealed key, so a file in which one of them was changed does not open either. An unknown field is an error.
+`module.device` are bound to the sealed key, so a file in which one of them was changed does not open either. An unknown field is an error, so a
+version before 0.10.0 does not take a file with `access`.
 Files made before 0.9.0 also have an `id`; they keep working, and it has to stay in them.
 
 ### A configuration written by hand
