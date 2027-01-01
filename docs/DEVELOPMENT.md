@@ -99,7 +99,8 @@ Linux programs are built on Ubuntu 22.04, so they need glibc 2.35 or later.
 
 To try it without a release: **Actions > Build > Run workflow**, with *sign* ticked. Each system is signed only when
 its first variable below is set; otherwise its packages are made of the programs as built. A signing that fails stops
-the run, so nothing unsigned goes out by mistake. The setup and the values are those of hem-ssh-agent.
+the run, so nothing unsigned goes out by mistake. The setup is that of hem-ssh-agent; in Azure the bridge has an
+application of its own, on the same signing account.
 
 In the repository's settings on GitHub, an **environment** named `release` with a required reviewer, and the values
 below. The variables belong to the repository or the organisation, not to the environment: they decide whether the
@@ -109,7 +110,7 @@ job starts at all. The secrets can be in either.
 |---|---|---|
 | Variables | `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID`, `TRUSTED_SIGNING_ENDPOINT`, `TRUSTED_SIGNING_ACCOUNT`, `TRUSTED_SIGNING_PROFILE` | `APPLE_SIGNING_IDENTITY` (`Developer ID Application: <company> (<team>)`), `APPLE_API_KEY` (the App Store Connect key's id), `APPLE_API_ISSUER` |
 | Secrets | none | `APPLE_CERTIFICATE` (the `.p12`, base64 on one line), `APPLE_CERTIFICATE_PASSWORD`, `APPLE_API_KEY_P8` (the text of the `.p8`) |
-| Elsewhere | in Azure, on the application that signs: a federated credential with the subject `repo:encedo/encedo-bridge:environment:release` | |
+| Elsewhere | in Azure, on the application that signs: a federated credential with the subject `repo:encedo@7176084/encedo-bridge@1504549606:environment:release`; the numbers are GitHub's ids of the owner and the repository, and without them Azure refuses the job (AADSTS700213) | |
 
 Signed are the programs, the Windows installers and the macOS disk image; not the Windows uninstaller, which the
 installer writes on the person's computer, nor the Linux packages.
