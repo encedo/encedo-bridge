@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="660" height="430" viewBox="0 0 660 430">
+  <!-- The disk image's window. dmg-background.tiff is made from this file at
+       660x430 and 1320x860 (tiffutil -cathidpicheck); the icons' places are in
+       dmg-layout.py. -->
+  <rect width="660" height="430" fill="#F1F4F3"/>
+  <g font-family="-apple-system, 'SF Pro Text', 'Helvetica Neue', sans-serif" text-anchor="middle">
+    <text x="330" y="62" font-size="22" font-weight="600" fill="#0F1414">Drag Encedo Bridge onto Applications</text>
+    <text x="330" y="330" font-size="14" fill="#3A4746">Then open it from Applications.</text>
+    <text x="330" y="352" font-size="14" fill="#3A4746">It lives in the menu bar: look for the bridge at the top of the screen.</text>
+  </g>
+  <g fill="#0F5F4B">
+    <rect x="276" y="185" width="86" height="10" rx="5"/>
+    <path d="M354 166 L388 190 L354 214 Z"/>
+  </g>
+</svg>

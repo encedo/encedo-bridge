@@ -420,6 +420,7 @@ jobs:
         run: |
           set -eu
           hdiutil attach -nobrowse -mountpoint "$RUNNER_TEMP/dmg" encedo-bridge-*-macos-arm64.dmg
+          for f in .DS_Store .background.tiff Applications; do test -e "$RUNNER_TEMP/dmg/$f"; done
           codesign --verify --deep --strict "$RUNNER_TEMP/dmg/Encedo Bridge.app"
           if [ "${{ needs.sign-macos.result }}" = success ]; then
             spctl --assess --type execute --verbose=2 "$RUNNER_TEMP/dmg/Encedo Bridge.app"

@@ -90,6 +90,10 @@ All packages end up in `dist/packages/`. The [Build workflow](../.github/workflo
 to `main` and every pull request: tests and builds on all five targets, makes the packages, installs each on its
 system, asks for the version and uninstalls it. The result is the run's artifact `packages`.
 
+The disk image's window is made by hand once and copied by `gui/macos/dmg.sh`: `dmg-background.svg` is the picture
+(rendered at 660x430 and 1320x860, joined by `tiffutil -cathidpicheck` into `dmg-background.tiff`), and
+`dmg-layout.py` writes the icons' places into `dmg-layout.DS_Store`.
+
 The services (`packaging/linux/encedo-bridge.service`, `packaging/macos/com.encedo.bridge.cli.plist`) run
 `encedo-bridge run` for one person. No package turns them on, and they do not restart by themselves, because each
 start asks for a login.
