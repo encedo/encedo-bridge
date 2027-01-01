@@ -1,0 +1,20 @@
+# The bridge without a window, as a service of one person: no root, and the configuration in their
+# ~/.config/encedo-bridge. Nothing turns it on by itself; set the bridge up first, then:
+#
+#   systemctl --user start encedo-bridge      now
+#   systemctl --user enable encedo-bridge     at every login
+#   journalctl --user -u encedo-bridge -f     what it says
+[Unit]
+Description=Encedo Bridge
+Documentation=https://github.com/encedo/encedo-bridge#as-a-service
+
+[Service]
+# Found in /usr/local/bin as well as in /usr/bin.
+ExecStart=encedo-bridge run
+# Stopped while it waited for the login.
+SuccessExitStatus=130
+# Every start asks for a login: started over and over, it would keep asking the phone.
+Restart=no
+
+[Install]
+WantedBy=default.target

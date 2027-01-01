@@ -44,6 +44,10 @@ for target in "$@"; do
 	else
 		cp "$BIN/encedo-bridge" "$work/$cli/"
 		chmod 755 "$work/$cli/encedo-bridge"
+		case "$os" in # the service, turned on by hand
+		linux) cp packaging/linux/encedo-bridge.service "$work/$cli/" ;;
+		darwin) cp packaging/macos/com.encedo.bridge.cli.plist "$work/$cli/" ;;
+		esac
 		COPYFILE_DISABLE=1 tar -C "$work" -czf "$out/$cli.tar.gz" "$cli"
 	fi
 	rm -r "${work:?}/${cli:?}"

@@ -17,6 +17,8 @@ description: |-
 contents:
   - { src: "${BIN}/encedo-bridge", dst: /usr/bin/encedo-bridge, expand: true, file_info: { mode: 0755 } }
   - { src: "${BIN}/encedo-bridge-gui", dst: /usr/bin/encedo-bridge-gui, expand: true, file_info: { mode: 0755 } }
+  # Installed, not enabled: each person turns it on.
+  - { src: packaging/linux/encedo-bridge.service, dst: /usr/lib/systemd/user/encedo-bridge.service, file_info: { mode: 0644 } }
   - { src: packaging/linux/encedo-bridge.desktop, dst: /usr/share/applications/encedo-bridge.desktop, file_info: { mode: 0644 } }
   - { src: gui/icon.svg, dst: /usr/share/icons/hicolor/scalable/apps/encedo-bridge.svg, file_info: { mode: 0644 } }
   - { src: LICENSE, dst: /usr/share/doc/encedo-bridge/copyright, file_info: { mode: 0644 } }

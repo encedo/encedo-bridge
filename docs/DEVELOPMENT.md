@@ -90,6 +90,10 @@ All packages end up in `dist/packages/`. The [Build workflow](../.github/workflo
 to `main` and every pull request: tests and builds on all five targets, makes the packages, installs each on its
 system, asks for the version and uninstalls it. The result is the run's artifact `packages`.
 
+The services (`packaging/linux/encedo-bridge.service`, `packaging/macos/com.encedo.bridge.cli.plist`) run
+`encedo-bridge run` for one person. No package turns them on, and they do not restart by themselves, because each
+start asks for a login.
+
 Linux programs are built on Ubuntu 22.04, so they need glibc 2.35 or later.
 
 ## Releases

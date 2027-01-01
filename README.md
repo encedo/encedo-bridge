@@ -46,7 +46,7 @@ From 0.10.0 the Windows and macOS packages are signed, and those for macOS are n
 SmartScreen can still warn about a new release until enough people have run it. The Linux packages are not signed:
 compare them with `SHA256SUMS`.
 
-**New versions.** From 0.11.0, turn on **Settings > New versions** and the window asks GitHub once a day; a newer
+**New versions.** From 0.11.1, turn on **Settings > New versions** and the window asks GitHub once a day; a newer
 version is then said at the tray icon and in the window, with a link to it. It is off at first, because GitHub sees
 your IP address when it is asked. Nothing is downloaded or installed by itself.
 
@@ -107,6 +107,54 @@ A paired phone is asked first and has 90 seconds; press Enter to use the passwor
 `-password` allow only the one or the other. Without a terminal the password is read from the standard input, or
 taken from `ENCEDO_BRIDGE_PASSWORD`; when that is set, the phone is not asked.
 
+### As a service
+
+From 0.11.1 the packages carry a service for systemd and for launchd. It is **off until you turn it on**, runs as
+you, without root, and uses your configuration. Set the bridge up first (`encedo-bridge setup`), and do not run
+the service and the window with the same configuration at once.
+
+Every start needs a login, so have a phone paired with the PPA: it is asked when the service starts. For the same
+reason the service does not start again by itself when nobody approves, or after the PPA was unplugged.
+
+**Linux.** The `.deb` and `.rpm` install it. From the command-line archive, copy `encedo-bridge` to
+`/usr/local/bin` and `encedo-bridge.service` to `~/.config/systemd/user/`, then run
+`systemctl --user daemon-reload`.
+
+```
+systemctl --user start encedo-bridge       # now; stop ends it
+systemctl --user enable encedo-bridge      # at every login; disable takes it back
+sudo loginctl enable-linger "$USER"        # with enable: when the computer starts, and after you log out
+journalctl --user -u encedo-bridge -f      # what it says
+```
+
+**macOS.** From the command-line archive, in its directory:
+
+```
+sudo mkdir -p /usr/local/bin && sudo cp encedo-bridge /usr/local/bin/
+mkdir -p ~/Library/LaunchAgents && cp com.encedo.bridge.cli.plist ~/Library/LaunchAgents/
+launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.encedo.bridge.cli.plist    # now, and at every login
+launchctl bootout gui/$(id -u)/com.encedo.bridge.cli                                   # stop, until the next login
+tail -f ~/Library/Logs/encedo-bridge.log                                               # what it says
+```
+
+To turn it off for good, stop it and delete the file from `~/Library/LaunchAgents`.
+
+**With nobody to approve.** On Linux, `systemctl --user edit encedo-bridge` can give the service the password:
+
+```
+[Unit]
+StartLimitIntervalSec=1h
+StartLimitBurst=5
+
+[Service]
+Environment="ENCEDO_BRIDGE_PASSWORD=<password>"
+Restart=on-failure
+RestartSec=60
+```
+
+The password is then on the disk in the clear: whoever can read that file, and reach the PPA, can log in to it.
+Make the file readable for you only (`chmod 600 ~/.config/systemd/user/encedo-bridge.service.d/override.conf`).
+
 ## Architecture
 
 ```mermaid
@@ -146,7 +194,8 @@ ordinary connection to the same port of the PPA for each one that arrives, and c
 Only HTTPS (port 443) is passed on. Plain HTTP (port 80) is not encrypted on the way to the gateway, so it is off
 until you turn it on: **Settings > Forward HTTP**, or `"ports": [80, 443]` in the configuration file.
 
-There are two programs with one core. Each holds the bridge itself; no service runs in the background.
+There are two programs with one core. Each holds the bridge itself; nothing runs in the
+background unless you turn on [the service](#as-a-service).
 
 | Directory | Contents |
 |---|---|

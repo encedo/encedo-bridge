@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- The bridge without a window, as a LaunchAgent of one person: no root, and the configuration in their
+     ~/.config/encedo-bridge. Nothing turns it on by itself; set the bridge up first, then copy this file to
+     ~/Library/LaunchAgents and:
+
+       launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.encedo.bridge.cli.plist    now, and at every login
+       launchctl bootout gui/$(id -u)/com.encedo.bridge.cli                                   stop
+
+     There is no KeepAlive: every start asks for a login, and started over and over it would keep asking the
+     phone. The label is not the window's own (com.encedo.bridge). -->
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>com.encedo.bridge.cli</string>
+	<!-- The shell is for $HOME, which launchd does not know in StandardErrorPath. -->
+	<key>ProgramArguments</key>
+	<array>
+		<string>/bin/sh</string>
+		<string>-c</string>
+		<string>exec /usr/local/bin/encedo-bridge run 2&gt;&gt;"$HOME/Library/Logs/encedo-bridge.log"</string>
+	</array>
+	<key>RunAtLoad</key>
+	<true/>
+</dict>
+</plist>

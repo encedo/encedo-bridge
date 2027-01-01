@@ -376,8 +376,12 @@ jobs:
           encedo-bridge version
           if ldd /usr/bin/encedo-bridge-gui | grep "not found"; then exit 1; fi
           encedo-bridge-gui -version
+          # The service is there, in order, and off until somebody turns it on.
+          systemd-analyze --user verify /usr/lib/systemd/user/encedo-bridge.service
+          test "$(systemctl --global is-enabled encedo-bridge.service || true)" = disabled
           sudo apt-get remove -y encedo-bridge
           test ! -e /usr/bin/encedo-bridge
+          test ! -e /usr/lib/systemd/user/encedo-bridge.service
       - name: RPM package
         if: matrix.os == 'linux'
         run: |
@@ -422,6 +426,13 @@ jobs:
           fi
           "$RUNNER_TEMP/dmg/Encedo Bridge.app/Contents/MacOS/encedo-bridge-gui" -version
           hdiutil detach "$RUNNER_TEMP/dmg"
+      - name: Command line
+        if: matrix.os == 'macos'
+        run: |
+          set -eu
+          tar -xzf encedo-bridge-cli-*-macos-arm64.tar.gz --strip-components 1 -C "$RUNNER_TEMP"
+          "$RUNNER_TEMP/encedo-bridge" version
+          plutil -lint "$RUNNER_TEMP/com.encedo.bridge.cli.plist"
 
   release:
     name: draft release
