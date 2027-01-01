@@ -11,6 +11,7 @@ go vet ./... && go test ./...                     # core and command line
 cd gui && go vet . && go test .                   # the window (cgo; its own Go module)
 cd gui && BRIDGE_SNAPSHOTS=<dir> go test .        # also writes a picture of every page
 go run . help                                     # the command line
+cd gui && README_SHOTS=../docs/screenshots go test -run TestReadmeShots .   # the README's pictures
 cd gui && go run . -config <scratch file>         # the window, away from the real configuration
 packaging/build.sh                                # both programs for this system
 gui/macos/build.sh                                # the Mac app and disk image
@@ -29,7 +30,7 @@ The root and `gui/` are separate modules: run the tests in both.
 | `ppa/ppatest/` | a stand-in PPA and the gateway's lists for the tests of both programs |
 | `main.go`, `login.go` | the command line and its logins |
 | `gui/main.go` | the window's state and actions; `gui/pages.go` the pages; `gui/access.go` the Access page; `gui/login.go` the dialogs |
-| `version/version.go` | the version |
+| `version/` | the version; the newest one on GitHub (`latest.go`), shown by `gui/update.go` |
 
 A change of behaviour belongs in `bridge/` or `ppa/`, so that both programs get it.
 
@@ -41,7 +42,8 @@ A change of behaviour belongs in `bridge/` or `ppa/`, so that both programs get 
    files open. Changing any of them breaks every bridge that is set up.
 3. **A bridge does not outlive its PPA.** Unplugged or restarted, it ends and asks for a new login.
 4. **One address is built in**, `bridge.DefaultGatewayAPI`. Everything else is entered, looked up, or comes from
-   the attestation or the registration's answer. Do not add another constant.
+   the attestation or the registration's answer. Do not add another constant. The project's page on GitHub
+   (`version.Project`) is for links and, only when the person turned it on or asked, for the newest version.
 5. **The configuration file says what is this bridge's own.** Defaults are not written, and there is no file before
    the setup. Files that exist have to keep working.
 6. **The gateway is not trusted with content.** The bridge copies bytes and never ends TLS.

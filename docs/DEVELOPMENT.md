@@ -17,14 +17,19 @@ and a tray menu with the state, the one action it calls for, Open window and Qui
   here in words; the log has the error itself.
 - **Set up**: the PPA's address and the gateway's (Encedo's unless changed), then a login. A PPA that has a
   bridge's key already leads to a page that says so, before anything is made (*Replace* or *Cancel*).
-- **Settings**: the PPA, the appearance, forwarding of plain HTTP (off by default), start at login (macOS: a LaunchAgent with `-background`), *Set up
-  again...*, *Access...*, *Advanced...* (the configuration, read-only, and *Erase...*: the key deleted from the PPA, then the
+- **Settings**: the PPA, the appearance, forwarding of plain HTTP (off by default), start at login (macOS: a LaunchAgent with
+  `-background`), new versions (off by default), *Set up again...*, *Access...*, *Advanced...* (the configuration, read-only, and *Erase...*: the key deleted from the PPA, then the
   program as new) and *Show log*.
 - **Access** (`gui/access.go`): everyone or only the listed addresses, and the blocked ones. It opens with the copy in
   the configuration; the first time, and with *Reload*, it asks the gateway. *Save* reads the gateway's lists, and
   offers *Load theirs* or *Save mine* when they changed meanwhile. The login is kept while the page is open.
 - **Logging in** (`gui/login.go`): a paired phone is asked, in a modal with the time left, *Use password* and
   *Cancel*; without one the password, in a modal.
+- **New versions** (`gui/update.go`, `version/latest.go`): when turned on, 10 seconds after the start and then once a
+  day, a `HEAD` of the project's `releases/latest` on GitHub, whose redirect names the newest published release; drafts
+  and pre-releases do not count. A newer one is said at the tray icon every day until it is installed, and is a link on
+  Status and in About. The setting is the window's own, not in the configuration file. Only a number `x.y.z` is taken:
+  it goes into a notification, which on Windows is a PowerShell script.
 - **About** (`gui/about.go`): the version, the commit (a link to the project on GitHub) and the maker.
 - Closing the window keeps the bridge working in the tray where the desktop has one. On a desktop without a
   tray, closing the window ends the program (it asks first while the bridge works). When the bridge ends by

@@ -59,11 +59,12 @@ type pages struct {
 	// footer ("Saved."). Both go when the page changes.
 	problem, message string
 
-	addr    *widget.Entry  // Set up: the PPA's address
-	gateway *widget.Entry  // Set up: the gateway, Encedo's unless changed
-	look    *widget.Select // Settings: Appearance
-	http    *widget.Check  // Settings: pass on plain HTTP too
-	atLogin *widget.Check  // Settings: start at login (macOS)
+	addr      *widget.Entry  // Set up: the PPA's address
+	gateway   *widget.Entry  // Set up: the gateway, Encedo's unless changed
+	look      *widget.Select // Settings: Appearance
+	http      *widget.Check  // Settings: pass on plain HTTP too
+	atLogin   *widget.Check  // Settings: start at login (macOS)
+	updateBox *widget.Check  // Settings: look for new versions
 
 	accessPages // Access (access.go)
 
@@ -97,6 +98,7 @@ func (u *ui) build() {
 	}
 	u.http = widget.NewCheck("", nil)
 	u.atLogin = widget.NewCheck("", nil)
+	u.updateBox = widget.NewCheck("", nil)
 	u.buildAccess()
 	u.win.SetFixedSize(true)
 	u.win.Resize(fyne.NewSize(winW, winH))
@@ -148,6 +150,7 @@ func (u *ui) go2(p page) {
 	case pageSettings:
 		u.http.SetChecked(u.cfg.ForwardsHTTP())
 		u.atLogin.SetChecked(autostartOn())
+		u.updateBox.SetChecked(u.wantsUpdates())
 	}
 	leaving := u.page == pageAccess && p != pageAccess
 	u.page, u.problem, u.message = p, "", ""
@@ -296,6 +299,9 @@ func (u *ui) statusPage() fyne.CanvasObject {
 	body := vbox(container.NewBorder(nil, nil, widget.NewIcon(v.icon), nil, heading(v.headline)))
 	if v.detail != "" {
 		body.Add(muted(v.detail))
+	}
+	if l := u.newerLink(fyne.TextAlignLeading); l != nil {
+		body.Add(l)
 	}
 	if u.problem != "" {
 		body.Add(danger(u.problem))
@@ -494,6 +500,7 @@ func (u *ui) settingsPage() fyne.CanvasObject {
 	if autostartSupported {
 		rows = append(rows, field("Start at login", u.atLogin, "In the menu bar. It connects once you log in to the PPA."))
 	}
+	rows = append(rows, field("New versions", u.updateBox, "Ask GitHub once a day and tell me. Nothing is installed by itself."))
 	again := widget.NewButton("Set up again...", func() { u.go2(pageSetup) })
 	advanced := widget.NewButton("Advanced...", func() { u.go2(pageAdvanced) })
 	access := widget.NewButton("Access...", u.openAccess)
@@ -523,6 +530,10 @@ func (u *ui) onSaveSettings() {
 	u.problem, u.message = "", "Nothing changed."
 	if u.lookSet { // kept when it was chosen; Save only confirms it
 		u.lookSet, u.message = false, "Saved."
+	}
+	if u.updateBox.Checked != u.wantsUpdates() {
+		u.setUpdates(u.updateBox.Checked)
+		u.message = "Saved."
 	}
 	if u.http.Checked != u.cfg.ForwardsHTTP() {
 		cfg := *u.cfg

@@ -18,12 +18,15 @@ func (u *ui) about() {
 	link := func(text, host, path string) *widget.Hyperlink {
 		return widget.NewHyperlinkWithStyle(text, &url.URL{Scheme: "https", Host: host, Path: path}, fyne.TextAlignCenter, fyne.TextStyle{})
 	}
-	var pop *widget.PopUp
-	pop = u.modal(appIcon, windowTitle, []fyne.CanvasObject{
-		centred(widget.NewLabel("Version " + version.Number)),
+	body := []fyne.CanvasObject{centred(widget.NewLabel("Version " + version.Number))}
+	if l := u.newerLink(fyne.TextAlignCenter); l != nil {
+		body = append(body, l)
+	}
+	body = append(body,
 		link("Commit "+commit, "github.com", "/encedo/encedo-bridge"),
 		centred(widget.NewLabel("RKV sp. z o.o.")),
-		link("rkv.pl", "rkv.pl", ""),
-	}, widget.NewButton("Close", func() { pop.Hide() }))
+		link("rkv.pl", "rkv.pl", ""))
+	var pop *widget.PopUp
+	pop = u.modal(appIcon, windowTitle, body, widget.NewButton("Close", func() { pop.Hide() }))
 	pop.Show()
 }

@@ -5,7 +5,7 @@ import "runtime/debug"
 
 // Number is the version of the release this tree is, or is on the way to. The packages take it from
 // here (packaging/version.sh), and a release tag has to name it.
-const Number = "0.10.0"
+const Number = "0.11.0"
 
 // Commit is the commit this was built from, short, with "-dirty" when the tree had changes; "" in a
 // build outside a repository. Go puts it in by itself.

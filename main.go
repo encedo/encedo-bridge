@@ -32,7 +32,8 @@ Its steps one by one:
   encedo-bridge register    register again: after a refusal, or when the gateway forgot the bridge
   encedo-bridge run         connect with a bridge that is set up; never sets one up
   encedo-bridge access      show who can reach the PPA from the internet, or change it with -allow and -deny
-  encedo-bridge version     print the version and the commit it was built from
+  encedo-bridge version     print the version and the commit it was built from; with -check also whether there
+                            is a newer one
   encedo-bridge genkey      a key pair for a configuration written by hand (the key is then in the file)
 
 Options:
@@ -47,6 +48,7 @@ Options:
                             "everyone" lifts the limit (access)
   -deny list                these are always blocked, "none" for nobody (access)
   -reload                   ask the gateway, not the copy in the configuration (access)
+  -check                    ask GitHub for the newest version (version)
   -insecure-tls             do not verify the PPA's certificate; a test module only (first start, setup)
 
 Without -phone or -password a phone paired with the PPA is asked first, and the password when there is
@@ -55,10 +57,11 @@ none or it does not answer. ENCEDO_BRIDGE_PASSWORD gives the password without a 
 
 // cli is one run of the program.
 type cli struct {
-	con  *console
-	dial func(url string, insecureTLS bool) ppa.Module
-	post ppa.Post
-	run  func(ctx context.Context, c *bridge.Config, o bridge.Options) error
+	con    *console
+	dial   func(url string, insecureTLS bool) ppa.Module
+	post   ppa.Post
+	latest func(context.Context) (string, error)
+	run    func(ctx context.Context, c *bridge.Config, o bridge.Options) error
 
 	path     string
 	module   string
@@ -390,7 +393,7 @@ func (x *cli) command(ctx context.Context, args []string) error {
 	fs := flag.NewFlagSet(name, flag.ContinueOnError)
 	fs.SetOutput(x.con.out)
 	fs.Usage = func() { fmt.Fprint(x.con.out, usage) }
-	var phone, password bool
+	var phone, password, check bool
 	switch name {
 	case "", "setup", "register", "run", "access":
 		fs.StringVar(&x.path, "config", "", "")
@@ -398,8 +401,7 @@ func (x *cli) command(ctx context.Context, args []string) error {
 		fs.BoolVar(&password, "password", false, "")
 	case "genkey":
 	case "version":
-		fmt.Fprintln(x.con.out, "encedo-bridge", version.String())
-		return nil
+		fs.BoolVar(&check, "check", false, "")
 	case "help":
 		fs.Usage()
 		return nil
@@ -427,7 +429,7 @@ func (x *cli) command(ctx context.Context, args []string) error {
 	if fs.NArg() > 0 {
 		return fmt.Errorf("%q is not expected here; encedo-bridge help lists the commands", fs.Arg(0))
 	}
-	if name != "genkey" && x.path == "" {
+	if name != "genkey" && name != "version" && x.path == "" {
 		var err error
 		if x.path, err = x.defaultPath(); err != nil {
 			return err
@@ -444,6 +446,21 @@ func (x *cli) command(ctx context.Context, args []string) error {
 	switch name {
 	case "genkey":
 		return genkey()
+	case "version":
+		fmt.Fprintln(x.con.out, "encedo-bridge", version.String())
+		if !check {
+			return nil
+		}
+		v, err := x.latest(ctx)
+		if err != nil {
+			return fmt.Errorf("the newest version is not known: %w", err)
+		}
+		if version.Newer(v) {
+			x.con.say("Version %s is available: %s", v, version.Page(v))
+		} else {
+			x.con.say("There is no newer version.")
+		}
+		return nil
 	case "setup":
 		_, s, err := x.setup(ctx)
 		if s != nil {
@@ -472,10 +489,11 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	x := &cli{
-		con:  newConsole(),
-		dial: func(url string, insecureTLS bool) ppa.Module { return ppa.Dial(url, insecureTLS) },
-		post: ppa.HTTPPost,
-		run:  bridge.Run,
+		con:    newConsole(),
+		dial:   func(url string, insecureTLS bool) ppa.Module { return ppa.Dial(url, insecureTLS) },
+		post:   ppa.HTTPPost,
+		latest: version.Latest,
+		run:    bridge.Run,
 	}
 	switch err := x.command(ctx, os.Args[1:]); {
 	case err == nil:

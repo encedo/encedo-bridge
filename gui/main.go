@@ -75,7 +75,8 @@ type ui struct {
 	since time.Time
 	lines []string
 
-	pages // the window (pages.go)
+	updates // a newer version (update.go)
+	pages   // the window (pages.go)
 }
 
 func main() {
@@ -141,6 +142,7 @@ func main() {
 	u.askPassword = u.passwordDialog
 	u.waitPhone = u.phoneDialog
 	u.post = ppa.HTTPPost
+	u.latest = version.Latest
 	u.logf("Encedo Bridge %s started", version.String())
 	u.loadConfig()
 	u.setupTray()
@@ -159,6 +161,7 @@ func main() {
 			u.do(u.renderLive)
 		}
 	}()
+	go u.watchVersion()
 	if *connect {
 		u.connect()
 	}
@@ -376,6 +379,7 @@ func (u *ui) erase() {
 			u.addr.SetText("")
 			u.look.SetSelected(themeLabel("auto"))
 			u.lookSet = false
+			u.setUpdates(false)
 			if autostartOn() {
 				if err := setAutostart(false); err != nil {
 					u.failed("start at login not turned off", err)

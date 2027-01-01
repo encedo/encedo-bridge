@@ -18,6 +18,7 @@ import (
 	"github.com/encedo/encedo-bridge/bridge"
 	"github.com/encedo/encedo-bridge/ppa"
 	"github.com/encedo/encedo-bridge/ppa/ppatest"
+	"github.com/encedo/encedo-bridge/version"
 )
 
 func init() {
@@ -291,4 +292,27 @@ func TestAccess(t *testing.T) {
 	says("")
 	b.ok(b.do(true, "", "run")) // the file with the copy still works
 	b.connected()
+}
+
+// Only version -check asks for the newest version.
+func TestVersionCheck(t *testing.T) {
+	var out bytes.Buffer
+	asked, answer := 0, "99.0.0"
+	x := &cli{con: &console{out: &out}, latest: func(context.Context) (string, error) { asked++; return answer, nil }}
+	for _, c := range []struct {
+		args   []string
+		answer string
+		want   string
+		asked  int
+	}{
+		{[]string{"version"}, "99.0.0", "encedo-bridge " + version.Number, 0},
+		{[]string{"version", "-check"}, "99.0.0", "99.0.0 is available: https://github.com/encedo/encedo-bridge/releases/tag/v99.0.0", 1},
+		{[]string{"version", "-check"}, version.Number, "no newer version", 2},
+	} {
+		out.Reset()
+		answer = c.answer
+		if err := x.command(context.Background(), c.args); err != nil || !strings.Contains(out.String(), c.want) || asked != c.asked {
+			t.Errorf("%v: %q, %v, asked %d", c.args, out.String(), err, asked)
+		}
+	}
 }

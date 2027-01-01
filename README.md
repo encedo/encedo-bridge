@@ -6,6 +6,12 @@ Encedo Bridge runs on the computer the PPA is plugged into. It keeps a WireGuard
 gateway and passes the connections that arrive through it on to the PPA, which then answers at
 `https://<name>.go.ence.do`. TLS ends in the PPA, so the gateway and the bridge carry ciphertext only.
 
+<p align="center">
+  <img src="docs/screenshots/status.png" width="32%" alt="Connected: the PPA's public address, its address on this computer and the connections">
+  <img src="docs/screenshots/phone.png" width="32%" alt="The login is approved on the paired phone">
+  <img src="docs/screenshots/access.png" width="32%" alt="Only the listed addresses can reach the PPA">
+</p>
+
 - **Nothing to configure on the network.** WireGuard runs inside the program: no driver, no network
   interface, no administrator rights, no open port on the router.
 - **The bridge's key belongs to the PPA.** On the disk it is sealed to a key that never leaves the module,
@@ -40,6 +46,10 @@ From 0.10.0 the Windows and macOS packages are signed, and those for macOS are n
 SmartScreen can still warn about a new release until enough people have run it. The Linux packages are not signed:
 compare them with `SHA256SUMS`.
 
+**New versions.** From 0.11.0, turn on **Settings > New versions** and the window asks GitHub once a day; a newer
+version is then said at the tray icon and in the window, with a link to it. It is off at first, because GitHub sees
+your IP address when it is asked. Nothing is downloaded or installed by itself.
+
 Uninstalling leaves the configuration in place. To remove the bridge completely, use
 **Settings > Advanced > Erase...** first.
 
@@ -48,8 +58,8 @@ Uninstalling leaves the configuration in place. To remove the bridge completely,
 1. Start Encedo Bridge and press **Set up...**.
 2. Enter the PPA's own address, `<name>.ence.do`. The gateway is filled in already. Press **Continue** and log
    in to the PPA. The bridge makes its key and registers at the gateway.
-3. Press **Connect**. Shortly after the setup this needs no new login; later it does. The first time, allow about a minute before `https://<name>.go.ence.do`
-   answers.
+3. Press **Connect**. Shortly after the setup this needs no new login; later it does. The first time, allow about
+   a minute before `https://<name>.go.ence.do` answers.
 
 The program stays in the system tray (the menu bar on a Mac) when its window is closed.
 
@@ -89,7 +99,7 @@ logs in and connects, until interrupted (Ctrl+C). It uses the same configuration
 | `encedo-bridge run` | connect with a bridge that is set up; never sets one up |
 | `encedo-bridge access` | show who can reach the PPA, or change it: `-allow 203.0.113.7,198.51.100.0/24`, `-deny 192.0.2.15`; `-allow everyone` and `-deny none` empty a list |
 | `encedo-bridge genkey` | a key pair for a [configuration written by hand](#a-configuration-written-by-hand) |
-| `encedo-bridge version` | the version and the commit it was built from |
+| `encedo-bridge version` | the version and the commit it was built from; with `-check` also whether GitHub has a newer one |
 
 `encedo-bridge help` lists the options.
 
@@ -126,10 +136,10 @@ There are two programs with one core. Each holds the bridge itself; no service r
 | Directory | Contents |
 |---|---|
 | `bridge/` | the core: configuration file, tunnel, forwarding |
-| `ppa/` | everything asked of the PPA: setup, registration, login, unlocking, the watch |
+| `ppa/` | everything asked of the PPA: setup, registration, login, unlocking, the watch; who can reach it |
 | `main.go`, `login.go` | `encedo-bridge`, the command line |
 | `gui/` | `encedo-bridge-gui`, the window and the tray icon; a Go module of its own, because it needs cgo |
-| `version/` | the version, the one place it is written |
+| `version/` | the version, the one place it is written, and the look for a newer one |
 | `packaging/`, `gui/macos/` | the installers |
 
 ## Flows
@@ -286,8 +296,9 @@ makes the key pair, and [bridge.example.json](bridge.example.json) shows the fie
 
 - **The bridge's key** is sealed with HPKE (ML-KEM-768) to a key made in the PPA. It is in the clear only in
   memory, while the bridge is connected.
-- **Logins** are asked for one scope, the use of that one key. The
-  password is not stored; a login is kept in memory only, and no longer than until the bridge is connected.
+- **Logins** are asked for one purpose at a time: to make a key, to use that one key, or to delete it. The password
+  is not stored. A login is kept in memory only, until the bridge is connected or, while it is, until the Access
+  page is closed.
 - **The gateway** passes HTTPS on without decrypting it; the TLS key is in the PPA. It is also the only place
   that sees a visitor's IP address: to the bridge every connection comes from the gateway.
 - **The tunnel** lets in one address, the gateway's, and only on the ports passed on. Nothing else on the
