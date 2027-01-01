@@ -128,6 +128,21 @@ flowchart LR
 | **Encedo Bridge** | Holds the tunnel, passes each connection on to the PPA, watches that the PPA is there | the same |
 | **PPA** | Ends TLS with its own certificate, authenticates the user, holds the key that opens the bridge's key | everything addressed to it |
 
+Inside the bridge there is no network interface and no routing, and nothing for the system to set up:
+
+```mermaid
+flowchart LR
+    U["UDP from<br/>the gateway"] --> W["wireguard-go<br/>decrypts"]
+    W -- "IP packets" --> N["gVisor netstack<br/>TCP/IP in memory"]
+    N -- "TCP connection" --> F["the bridge<br/>copies the bytes"]
+    F -- "TCP over USB" --> P["PPA"]
+```
+
+WireGuard delivers IP packets, not connections. Normally the system's kernel turns the one into the other, which
+takes a network interface and administrator rights. Here the TCP/IP stack of [gVisor](https://gvisor.dev) does it
+in the program's own memory. The bridge's tunnel address exists only there; the bridge listens on it, opens an
+ordinary connection to the same port of the PPA for each one that arrives, and copies the bytes both ways.
+
 Only HTTPS (port 443) is passed on. Plain HTTP (port 80) is not encrypted on the way to the gateway, so it is off
 until you turn it on: **Settings > Forward HTTP**, or `"ports": [80, 443]` in the configuration file.
 
