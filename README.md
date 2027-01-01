@@ -2,6 +2,9 @@
 
 Reach the Encedo PPA you left plugged in at home from anywhere on the internet.
 
+The Encedo PPA is a hardware security module on USB: it keeps cryptographic keys and uses them inside the device.
+More at [rkv.pl](https://rkv.pl).
+
 Encedo Bridge runs on the computer the PPA is plugged into. It keeps a WireGuard tunnel to the Encedo
 gateway and passes the connections that arrive through it on to the PPA, which then answers at
 `https://<name>.go.ence.do`. TLS ends in the PPA, so the gateway and the bridge carry ciphertext only.
@@ -370,7 +373,7 @@ makes the key pair, and [bridge.example.json](bridge.example.json) shows the fie
 - **Being online** exposes the PPA's own login to the internet. Use a strong password, and disconnect when
   you do not need the access.
 
-Please report a vulnerability privately to the maintainer rather than in a public issue.
+Please report a vulnerability privately: [SECURITY.md](SECURITY.md) says how.
 
 ## Building
 
