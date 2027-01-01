@@ -252,7 +252,7 @@ func (u *ui) accessPage() fyne.CanvasObject {
 	}
 	body.Add(bold("Always blocked"))
 	body.Add(inset(u.deny))
-	body.Add(muted("One IPv4 address or subnet per line. As of " + u.readAt.Local().Format("2006-01-02 15:04") + "."))
+	body.Add(hint("One IPv4 address or subnet per line. As of " + u.readAt.Local().Format("2006-01-02 15:04") + "."))
 	text := u.problem
 	if u.theirs != nil && text == "" {
 		text = "The lists were changed on the gateway in the meantime."

@@ -500,17 +500,18 @@ func (u *ui) settingsPage() fyne.CanvasObject {
 	if autostartSupported {
 		rows = append(rows, field("Start at login", u.atLogin, "In the menu bar. It connects once you log in to the PPA."))
 	}
-	rows = append(rows, field("New versions", u.updateBox, "Ask GitHub once a day and tell me. Nothing is installed by itself."))
+	rows = append(rows, field("New versions", u.updateBox, "Asks GitHub once a day; it sees this IP address."))
 	again := widget.NewButton("Set up again...", func() { u.go2(pageSetup) })
 	advanced := widget.NewButton("Advanced...", func() { u.go2(pageAdvanced) })
 	access := widget.NewButton("Access...", u.openAccess)
-	back := widget.NewButton("Back", func() { u.go2(pageStatus) })
+	cancel := widget.NewButton("Cancel", func() { u.go2(pageStatus) })
 	save := primary("Save", u.onSaveSettings)
 	showLog := widget.NewButton("Show log", func() { u.go2(pageLog) })
 	idle := u.busy == ""
 	enable(again, idle && !u.running())
-	enable(access, idle && u.cfg.Sealed() && u.cfg.Address != "")
-	for _, b := range []disabler{advanced, showLog, back, save} {
+	registered := u.cfg.Sealed() && u.cfg.Address != ""
+	enable(access, idle && registered)
+	for _, b := range []disabler{advanced, showLog, cancel, save} {
 		enable(b, idle)
 	}
 	body := vbox(form(rows...), gap(theme.Padding()*3),
@@ -519,11 +520,13 @@ func (u *ui) settingsPage() fyne.CanvasObject {
 		body.Add(muted(u.busy + "..."))
 	} else if u.running() {
 		body.Add(muted("Disconnect to set the bridge up again."))
+	} else if !registered {
+		body.Add(muted("Access... opens once the bridge is set up and registered."))
 	}
 	if u.problem != "" {
 		body.Add(danger(u.problem))
 	}
-	return frame(container.NewVScroll(body), u.buttons(back, save))
+	return frame(container.NewVScroll(body), u.buttons(cancel, save))
 }
 
 func (u *ui) onSaveSettings() {
@@ -744,6 +747,13 @@ func muted(s string) *widget.Label {
 	return l
 }
 
+// hint: what an input is for, small under it, as in hem-ssh-agent.
+func hint(s string) *widget.Label {
+	l := muted(s)
+	l.SizeName = theme.SizeNameCaptionText
+	return l
+}
+
 func danger(s string) *widget.Label {
 	l := wrapped(widget.NewLabel(s))
 	l.Importance = widget.DangerImportance
@@ -773,13 +783,12 @@ func form(fields ...[2]fyne.CanvasObject) fyne.CanvasObject {
 }
 
 // field: a label (at the top of its row) and an input with an optional hint under it.
-func field(label string, in fyne.CanvasObject, hint string) [2]fyne.CanvasObject {
+func field(label string, in fyne.CanvasObject, about string) [2]fyne.CanvasObject {
 	l := container.NewVBox(bold(label))
-	if hint == "" {
+	if about == "" {
 		return [2]fyne.CanvasObject{l, container.New(layout.NewCustomPaddedVBoxLayout(0), in, gap(theme.Padding()*2))}
 	}
-	h := muted(hint)
-	return [2]fyne.CanvasObject{l, container.New(layout.NewCustomPaddedVBoxLayout(-theme.Padding()*2), in, h)}
+	return [2]fyne.CanvasObject{l, container.New(layout.NewCustomPaddedVBoxLayout(-theme.Padding()*2), in, hint(about))}
 }
 
 // gap: empty vertical space.
