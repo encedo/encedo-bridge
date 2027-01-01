@@ -36,9 +36,9 @@ Contents: [Requirements](#requirements) · [Installation](#installation) · [Get
 The Windows and Linux packages install the window (`encedo-bridge-gui`) and the command line
 (`encedo-bridge`).
 
-The packages are not signed yet. macOS refuses a downloaded copy until
-`xattr -dr com.apple.quarantine "/Applications/Encedo Bridge.app"` is run; Windows SmartScreen shows a
-warning. Compare the file with `SHA256SUMS` before you go past either.
+From 0.10.0 the Windows and macOS packages are signed, and those for macOS are notarised by Apple. Windows
+SmartScreen can still warn about a new release until enough people have run it. The Linux packages are not signed:
+compare them with `SHA256SUMS`.
 
 Uninstalling leaves the configuration in place. To remove the bridge completely, use
 **Settings > Advanced > Erase...** first.
