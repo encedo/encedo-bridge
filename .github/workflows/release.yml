@@ -332,4 +332,12 @@ jobs:
       - name: Twelve packages
         run: test "$(find packages -type f -name 'encedo-bridge-*' | wc -l)" -eq 12
       - run: cd packages && sha256sum encedo-bridge-* > SHA256SUMS && cat SHA256SUMS
-      - run: gh release create "$GITHUB_REF_NAME" --draft --verify-tag --title "Encedo Bridge ${GITHUB_REF_NAME#v}" --generate-notes packages/*
+      # Run again, it fills the draft that is there. What is published stays as it is.
+      - name: Draft
+        run: |
+          set -euo pipefail
+          case "$(gh release view "$GITHUB_REF_NAME" --json isDraft --jq .isDraft 2>/dev/null || true)" in
+            true) gh release upload "$GITHUB_REF_NAME" --clobber packages/* ;;
+            false) echo "::error::$GITHUB_REF_NAME is published already"; exit 1 ;;
+            *) gh release create "$GITHUB_REF_NAME" --draft --verify-tag --title "Encedo Bridge ${GITHUB_REF_NAME#v}" --generate-notes packages/* ;;
+          esac

@@ -3,7 +3,7 @@ name: CI
 # Every push to a branch, every pull request, or by hand: tests, both programs and their packages, for
 # Linux and Windows (amd64, arm64) and macOS (Apple silicon). The window links a GUI toolkit through cgo,
 # so each one is built on its own kind of machine; the Linux and Windows packages are then made in one
-# place, and each is installed on its system.
+# place, and each is installed on its system (the disk image: where it was built).
 #
 # A release signs these very packages (release.yml): a tag builds nothing. The run keeps, for 30 days,
 # each name followed by -<version>-<commit>:
@@ -88,6 +88,18 @@ jobs:
           else
             packaging/build.sh
           fi
+      # Here and not on a machine of its own, as for the others below: GitHub is short of Macs.
+      - name: Try the disk image
+        if: matrix.goos == 'darwin'
+        run: |
+          set -eu
+          hdiutil attach -nobrowse -readonly -mountpoint "$RUNNER_TEMP/dmg" dist/packages/encedo-bridge-*-macos-arm64.dmg
+          for f in .DS_Store .background.tiff Applications; do test -e "$RUNNER_TEMP/dmg/$f"; done
+          codesign --verify --deep --strict "$RUNNER_TEMP/dmg/Encedo Bridge.app"
+          "$RUNNER_TEMP/dmg/Encedo Bridge.app/Contents/MacOS/encedo-bridge-gui" -version
+          hdiutil detach "$RUNNER_TEMP/dmg"
+          dist/bin/darwin-arm64/encedo-bridge version
+          plutil -lint packaging/macos/com.encedo.bridge.cli.plist
       - uses: actions/upload-artifact@v7
         with:
           name: bin-${{ matrix.goos }}-${{ matrix.goarch }}
@@ -158,15 +170,10 @@ jobs:
           - { os: linux,   arch: arm64, runner: ubuntu-24.04-arm }
           - { os: windows, arch: amd64, runner: windows-latest }
           - { os: windows, arch: arm64, runner: windows-11-arm }
-          - { os: macos,   arch: arm64, runner: macos-latest }
     steps:
       - uses: actions/download-artifact@v8
         with:
           name: encedo-bridge-gui-${{ needs.package.outputs.stamp }}
-      - uses: actions/download-artifact@v8
-        if: matrix.os == 'macos'
-        with:
-          name: encedo-bridge-cli-${{ needs.package.outputs.stamp }}
       - name: Debian package
         if: matrix.os == 'linux'
         run: |
@@ -208,19 +215,3 @@ jobs:
           # The uninstaller goes on from a copy of itself.
           foreach ($i in 1..20) { if (-not (Test-Path $dir)) { break }; Start-Sleep 1 }
           if (Test-Path $dir) { Get-ChildItem $dir; throw "the uninstaller left files" }
-      - name: Disk image
-        if: matrix.os == 'macos'
-        run: |
-          set -eu
-          hdiutil attach -nobrowse -mountpoint "$RUNNER_TEMP/dmg" encedo-bridge-*-macos-arm64.dmg
-          for f in .DS_Store .background.tiff Applications; do test -e "$RUNNER_TEMP/dmg/$f"; done
-          codesign --verify --deep --strict "$RUNNER_TEMP/dmg/Encedo Bridge.app"
-          "$RUNNER_TEMP/dmg/Encedo Bridge.app/Contents/MacOS/encedo-bridge-gui" -version
-          hdiutil detach "$RUNNER_TEMP/dmg"
-      - name: Command line
-        if: matrix.os == 'macos'
-        run: |
-          set -eu
-          tar -xzf encedo-bridge-cli-*-macos-arm64.tar.gz --strip-components 1 -C "$RUNNER_TEMP"
-          "$RUNNER_TEMP/encedo-bridge" version
-          plutil -lint "$RUNNER_TEMP/com.encedo.bridge.cli.plist"
