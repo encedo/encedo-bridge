@@ -11,7 +11,6 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -376,7 +375,7 @@ func TestAbout(t *testing.T) {
 
 // The tray says at a glance whether the PPA is reachable.
 func TestTrayIcon(t *testing.T) {
-	if runtime.GOOS == "darwin" && trayIcon(true) == trayIcon(false) {
+	if trayIcon(true) == trayIcon(false) {
 		t.Fatal("connected and disconnected look the same")
 	}
 }

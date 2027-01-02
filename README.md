@@ -45,11 +45,11 @@ Contents: [Requirements](#requirements) · [Installation](#installation) · [Get
 The Windows and Linux packages install the window (`encedo-bridge-gui`) and the command line
 (`encedo-bridge`).
 
-From 0.10.0 the Windows and macOS packages are signed, and those for macOS are notarised by Apple. Windows
+The Windows and macOS packages are signed, and those for macOS are notarised by Apple. Windows
 SmartScreen can still warn about a new release until enough people have run it. The Linux packages are not signed:
 compare them with `SHA256SUMS`.
 
-**New versions.** From 0.11.1, turn on **Settings > New versions** and the window asks GitHub once a day; a newer
+**New versions.** Turn on **Settings > New versions** and the window asks GitHub once a day; a newer
 version is then said at the tray icon and in the window, with a link to it. It is off at first, because GitHub sees
 your IP address when it is asked. Nothing is downloaded or installed by itself.
 
@@ -112,7 +112,7 @@ taken from `ENCEDO_BRIDGE_PASSWORD`; when that is set, the phone is not asked.
 
 ### As a service
 
-From 0.11.1 the packages carry a service for systemd and for launchd. It is **off until you turn it on**, runs as
+The packages carry a service for systemd and for launchd. It is **off until you turn it on**, runs as
 you, without root, and uses your configuration. Set the bridge up first (`encedo-bridge setup`), and do not run
 the service and the window with the same configuration at once.
 
@@ -348,9 +348,9 @@ These are written only when they differ from the default:
 | `module.insecure_tls` | `false` | does not verify the PPA's certificate on the USB network; for a test module only |
 
 The file holds no usable secret: without the PPA and a login to it, the sealed key does not open. `name` and
-`module.device` are bound to the sealed key, so a file in which one of them was changed does not open either. An unknown field is an error, so a
-version before 0.10.0 does not take a file with `access`.
-Files made before 0.9.0 also have an `id`; they keep working, and it has to stay in them.
+`module.device` are bound to the sealed key, so a file in which one of them was changed does not open either. An
+unknown field is an error, so a version before 0.10.0 does not take a file with `access`. Files made before
+0.9.0 also have an `id`; they keep working, and it has to stay in them.
 
 ### A configuration written by hand
 

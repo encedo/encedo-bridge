@@ -17,9 +17,10 @@ and a tray menu with the state, the one action it calls for, Open window and Qui
   here in words; the log has the error itself.
 - **Set up**: the PPA's address and the gateway's (Encedo's unless changed), then a login. A PPA that has a
   bridge's key already leads to a page that says so, before anything is made (*Replace* or *Cancel*).
-- **Settings**: the PPA, the appearance, forwarding of plain HTTP (off by default), start at login (macOS: a LaunchAgent with
-  `-background`), new versions (off by default), *Set up again...*, *Access...*, *Advanced...* (the configuration, read-only, and *Erase...*: the key deleted from the PPA, then the
-  program as new) and *Show log*.
+- **Settings**: the PPA, the appearance, forwarding of plain HTTP (off by default), start at login (macOS: a
+  LaunchAgent with `-background`), new versions (off by default); then *Set up again...*, *Access...*,
+  *Advanced...* (the configuration, read-only, and *Erase...*: the key deleted from the PPA, then the program as
+  new) and *Show log*.
 - **Access** (`gui/access.go`): everyone or only the listed addresses, and the blocked ones. It opens with the copy in
   the configuration; the first time, and with *Reload*, it asks the gateway. *Save* reads the gateway's lists, and
   offers *Load theirs* or *Save mine* when they changed meanwhile. The login is kept while the page is open.
@@ -106,7 +107,9 @@ Linux programs are built on Ubuntu 22.04, so they need glibc 2.35 or later.
 A tag builds nothing. The [Release workflow](../.github/workflows/release.yml) takes the packages CI made of the same
 commit, signs them and puts them in a draft: what goes out is what was tested.
 
-1. Set the version in `version/version.go`; it is written nowhere else. Push it to `main` and wait for a green CI.
+1. Set the version in `version/version.go` and write [release-notes.md](../packaging/release-notes.md), which becomes
+   the text of the release; a test fails while its file names carry another version. Push both to `main` and wait for
+   a green CI.
 2. Tag that commit `v<version>` and push the tag. The run stops at once when the tag does not name the version, or
    when CI has no green run of the commit: wait for CI, then run it again. After 30 days CI's packages are gone; run
    CI for the commit again first.
@@ -117,11 +120,10 @@ commit, signs them and puts them in a draft: what goes out is what was tested.
 
 ### Signing
 
-To try it without a release: **Actions > Release > Run workflow**. It signs the packages of the branch's last commit and
-keeps them as artifacts. Each system is signed only when
-its first variable below is set; otherwise its packages go out as built. A signing that fails stops
-the run, so nothing unsigned goes out by mistake. The setup is that of hem-ssh-agent; in Azure the bridge has an
-application of its own, on the same signing account.
+To try it without a release: **Actions > Release > Run workflow**. It signs the packages of the branch's last commit
+and keeps them as artifacts. Each system is signed only when its first variable below is set; otherwise its packages
+go out as built. A signing that fails stops the run, so nothing unsigned goes out by mistake. The setup is that of
+hem-ssh-agent; in Azure the bridge has an application of its own, on the same signing account.
 
 In the repository's settings on GitHub, an **environment** named `release` with a required reviewer, and the values
 below. The variables belong to the repository or the organisation, not to the environment: they decide whether the

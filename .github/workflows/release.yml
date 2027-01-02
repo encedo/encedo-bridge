@@ -309,6 +309,7 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
     steps:
+      - uses: actions/checkout@v7
       # By id: download-artifact takes the highest id of a name, which after a re-run is not always the newest.
       - name: Download from CI
         shell: bash
@@ -339,5 +340,5 @@ jobs:
           case "$(gh release view "$GITHUB_REF_NAME" --json isDraft --jq .isDraft 2>/dev/null || true)" in
             true) gh release upload "$GITHUB_REF_NAME" --clobber packages/* ;;
             false) echo "::error::$GITHUB_REF_NAME is published already"; exit 1 ;;
-            *) gh release create "$GITHUB_REF_NAME" --draft --verify-tag --title "Encedo Bridge ${GITHUB_REF_NAME#v}" --generate-notes packages/* ;;
+            *) gh release create "$GITHUB_REF_NAME" --draft --verify-tag --title "Encedo Bridge ${GITHUB_REF_NAME#v}" --notes-file packaging/release-notes.md packages/* ;;
           esac
