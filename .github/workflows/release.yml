@@ -91,7 +91,7 @@ jobs:
           mkdir -p dist
           for id in $IDS; do
             gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > part.zip
-            unzip -q part.zip -d dist
+            7z x -y -bso0 -odist part.zip # no unzip on Windows
             rm part.zip
           done
       - name: Four programs, no more
