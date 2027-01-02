@@ -24,9 +24,12 @@ contents:
   - { src: LICENSE, dst: /usr/share/doc/encedo-bridge/copyright, file_info: { mode: 0644 } }
   - { src: THIRD_PARTY_LICENSES.txt, dst: /usr/share/doc/encedo-bridge/THIRD_PARTY_LICENSES.txt, file_info: { mode: 0644 } }
   - { src: README.md, dst: /usr/share/doc/encedo-bridge/README.md, file_info: { mode: 0644 } }
-# What the window links and loads. The command line needs nothing.
+# What the window links and loads, and the programs it asks for the desktop's scale. The command line needs
+# nothing.
 overrides:
   deb:
     depends: [libc6, libgl1, libx11-6, libxcursor1, libxrandr2, libxinerama1, libxi6, libxxf86vm1, libwayland-client0, libwayland-cursor0, libwayland-egl1, libxkbcommon0]
+    recommends: [x11-xserver-utils]
   rpm:
     depends: ["libGL.so.1()(64bit)", "libX11.so.6()(64bit)", "libXcursor.so.1()(64bit)", "libXrandr.so.2()(64bit)", "libXinerama.so.1()(64bit)", "libXi.so.6()(64bit)", "libXxf86vm.so.1()(64bit)", "libwayland-client.so.0()(64bit)", "libwayland-cursor.so.0()(64bit)", "libwayland-egl.so.1()(64bit)", "libxkbcommon.so.0()(64bit)"]
+    recommends: [xrdb, xrandr]
