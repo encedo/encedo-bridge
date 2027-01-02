@@ -22,7 +22,6 @@ import (
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/canvas"
 	"fyne.io/fyne/v2/container"
-	"fyne.io/fyne/v2/dialog"
 	"fyne.io/fyne/v2/driver/desktop"
 	"fyne.io/fyne/v2/layout"
 	"fyne.io/fyne/v2/theme"
@@ -662,12 +661,16 @@ func (u *ui) quit() {
 		return
 	}
 	u.present()
-	dialog.ShowConfirm("Quit", "The bridge is working. Quitting takes\nthe PPA off the internet.", func(ok bool) {
-		if ok {
+	var pop *widget.PopUp
+	pop = u.modal(theme.NewPrimaryThemedResource(theme.LogoutIcon()), "Quit Encedo Bridge?",
+		[]fyne.CanvasObject{centred(wrapped(widget.NewLabel("The bridge is working. Quitting takes the PPA off the internet.")))},
+		widget.NewButton("Cancel", func() { pop.Hide() }),
+		primary("Quit", func() {
+			pop.Hide()
 			u.stop()
 			u.app.Quit()
-		}
-	}, u.win)
+		}))
+	pop.Show()
 }
 
 // ---- the tray ----

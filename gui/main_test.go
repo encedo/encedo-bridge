@@ -19,6 +19,7 @@ import (
 
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/test"
+	"fyne.io/fyne/v2/widget"
 	"github.com/fyne-io/oksvg"
 	"github.com/srwiley/rasterx"
 
@@ -166,6 +167,21 @@ func TestWindowFollowsTheBridge(t *testing.T) {
 		t.Fatalf("connected: %+v", s)
 	}
 	snapshot(t, u, "3-connected")
+	on(u.quit) // asks first: the PPA goes off the internet
+	snapshot(t, u, "quit")
+	on(func() {
+		if u.win.Canvas().Overlays().Top() == nil {
+			t.Error("quit without a question")
+		}
+		for _, o := range test.LaidOutObjects(u.win.Canvas().Overlays().Top()) {
+			if b, ok := o.(*widget.Button); ok && b.Text == "Cancel" {
+				b.OnTapped()
+			}
+		}
+		if u.win.Canvas().Overlays().Top() != nil || !u.running() {
+			t.Error("Cancel does not go back to the running bridge")
+		}
+	})
 
 	on(u.disconnect)
 	waitState(t, u, bridge.Stopped)
