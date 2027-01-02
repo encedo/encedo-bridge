@@ -1,0 +1,335 @@
+name: Release
+
+# A tag v<version> (version/version.go) builds nothing: it takes the packages CI built, tested and
+# installed from the same commit (ci.yml), signs the Windows and macOS ones after a person approved it
+# (environment "release"), and puts all of them in a draft release, which a person publishes. A run started
+# by hand signs the packages of the branch's last commit and releases nothing.
+#
+# What GitHub, Azure and Apple need for the signing: docs/DEVELOPMENT.md. Without that it is skipped and
+# the packages go out as built.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  # The green CI run of this commit; never a pull request's. Of each artifact the newest, by date: run
+  # again, CI leaves one for each attempt.
+  built:
+    name: packages from CI
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      gui: ${{ steps.find.outputs.gui }}
+      cli: ${{ steps.find.outputs.cli }}
+      programs: ${{ steps.find.outputs.programs }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: The tag names the version
+        if: startsWith(github.ref, 'refs/tags/')
+        run: test "$GITHUB_REF_NAME" = "v$(packaging/version.sh)"
+      - name: Find them
+        id: find
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          api="repos/$GITHUB_REPOSITORY/actions"
+          run=$(gh api "$api/workflows/ci.yml/runs?head_sha=$GITHUB_SHA&status=success&per_page=100" \
+            --jq '[.workflow_runs[] | select(.event == "push" or .event == "workflow_dispatch")] | max_by(.run_started_at) | .id // empty')
+          if [ -z "$run" ]; then
+            echo "::error::CI has no green run for $GITHUB_SHA: when it has, run this one again"
+            exit 1
+          fi
+          echo "https://github.com/$GITHUB_REPOSITORY/actions/runs/$run"
+          stamp="$(packaging/version.sh)-${GITHUB_SHA::7}"
+          for a in gui cli programs; do
+            id=$(gh api "$api/runs/$run/artifacts?per_page=100&name=encedo-bridge-$a-$stamp" \
+              --jq '[.artifacts[] | select(.expired | not)] | max_by(.created_at) | .id // empty')
+            if [ -z "$id" ]; then
+              echo "::error::CI no longer has encedo-bridge-$a-$stamp (kept 30 days): run CI for this commit again, then this one"
+              exit 1
+            fi
+            echo "$a=$id" | tee -a "$GITHUB_OUTPUT"
+          done
+
+  # No key is kept here: GitHub vouches for this job to Azure (OIDC), which signs. Azure knows the job by
+  # the repository's name and the environment's: rename neither. First the programs, then the installers
+  # made around them. Any Windows machine signs for both architectures.
+  sign-windows:
+    name: sign for Windows
+    needs: built
+    if: vars.AZURE_CLIENT_ID != ''
+    runs-on: windows-latest
+    environment: release
+    permissions:
+      actions: read
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v7
+      - name: NSIS
+        shell: pwsh
+        run: |
+          $exe = "${env:ProgramFiles(x86)}\NSIS\makensis.exe"
+          if (-not (Test-Path $exe)) { choco install nsis -y --no-progress }
+          if (-not (Test-Path $exe)) { throw "no makensis at $exe" }
+          "MAKENSIS=$exe" >> $env:GITHUB_ENV
+      # By id: download-artifact takes the highest id of a name, which after a re-run is not always the newest.
+      - name: Download from CI
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IDS: ${{ needs.built.outputs.programs }}
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          for id in $IDS; do
+            gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > part.zip
+            unzip -q part.zip -d dist
+            rm part.zip
+          done
+      - name: Four programs, no more
+        shell: pwsh
+        run: |
+          $n = @(Get-ChildItem dist -Recurse -Filter *.exe).Count
+          if ($n -ne 4) { throw "$n programs to sign, expected 4" }
+      # Exact versions of the two actions that handle the right to sign.
+      - uses: azure/login@v3.1.0
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      # The certificate lives for days: the timestamp is what keeps a signature good after that.
+      - name: Sign the programs
+        uses: Azure/artifact-signing-action@v2.0.0
+        with:
+          endpoint: ${{ vars.TRUSTED_SIGNING_ENDPOINT }}
+          signing-account-name: ${{ vars.TRUSTED_SIGNING_ACCOUNT }}
+          certificate-profile-name: ${{ vars.TRUSTED_SIGNING_PROFILE }}
+          files-folder: ${{ github.workspace }}\dist\bin
+          files-folder-filter: exe
+          files-folder-recurse: true
+          file-digest: SHA256
+          timestamp-rfc3161: http://timestamp.acs.microsoft.com
+          timestamp-digest: SHA256
+      - run: packaging/package.sh windows-amd64 windows-arm64
+        shell: bash
+      - name: Sign the installers
+        uses: Azure/artifact-signing-action@v2.0.0
+        with:
+          endpoint: ${{ vars.TRUSTED_SIGNING_ENDPOINT }}
+          signing-account-name: ${{ vars.TRUSTED_SIGNING_ACCOUNT }}
+          certificate-profile-name: ${{ vars.TRUSTED_SIGNING_PROFILE }}
+          files-folder: ${{ github.workspace }}\dist\packages
+          files-folder-filter: exe
+          file-digest: SHA256
+          timestamp-rfc3161: http://timestamp.acs.microsoft.com
+          timestamp-digest: SHA256
+      - name: Every signature verifies and has a timestamp
+        shell: pwsh
+        run: |
+          $signtool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\10.*\x64\signtool.exe" | Sort-Object FullName -Descending | Select-Object -First 1
+          if (-not $signtool) { throw "no signtool.exe on this machine" }
+          $files = @(Get-ChildItem dist -Recurse -Filter *.exe)
+          if ($files.Count -ne 6) { throw "$($files.Count) signed files, expected 6" }
+          foreach ($f in $files) {
+            $out = & $signtool.FullName verify /pa /v $f.FullName 2>&1 | Out-String
+            $out
+            if ($LASTEXITCODE -ne 0) { throw "$($f.Name): the signature does not verify" }
+            if ($out -notmatch 'The signature is timestamped') { throw "$($f.Name): no timestamp" }
+          }
+      - name: The signed programs run
+        shell: pwsh
+        run: |
+          & dist\bin\windows-amd64\encedo-bridge.exe version
+          if ($LASTEXITCODE -ne 0) { throw "encedo-bridge does not run" }
+          $p = Start-Process dist\bin\windows-amd64\encedo-bridge-gui.exe -ArgumentList '-version' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "encedo-bridge-gui does not run: $($p.ExitCode)" }
+      - uses: actions/upload-artifact@v7
+        with:
+          name: signed-windows
+          path: |
+            dist/packages/*.exe
+            dist/packages/*.zip
+          if-no-files-found: error
+          retention-days: 7
+
+  # Developer ID, the Hardened Runtime and Apple's notarisation. The certificate is in a keychain of this
+  # job only.
+  sign-macos:
+    name: sign for macOS
+    needs: built
+    if: vars.APPLE_SIGNING_IDENTITY != ''
+    runs-on: macos-latest
+    timeout-minutes: 90
+    environment: release
+    permissions:
+      actions: read
+      contents: read
+    env:
+      IDENTITY: ${{ vars.APPLE_SIGNING_IDENTITY }}
+      ISSUER: ${{ vars.APPLE_API_ISSUER }}
+      KEY_ID: ${{ vars.APPLE_API_KEY }}
+      APP: dist/Encedo Bridge.app
+      CLI: dist/bin/darwin-arm64/encedo-bridge
+    steps:
+      - uses: actions/checkout@v7
+      # By id: download-artifact takes the highest id of a name, which after a re-run is not always the newest.
+      - name: Download from CI
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IDS: ${{ needs.built.outputs.programs }}
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          for id in $IDS; do
+            gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > part.zip
+            unzip -q part.zip -d dist
+            rm part.zip
+          done
+      - name: Take the app out of the disk image
+        run: |
+          set -eu
+          dmg="dist/packages/encedo-bridge-$(packaging/version.sh)-macos-arm64.dmg"
+          hdiutil attach -nobrowse -readonly -mountpoint "$RUNNER_TEMP/dmg" "$dmg"
+          ditto "$RUNNER_TEMP/dmg/Encedo Bridge.app" "$APP"
+          hdiutil detach "$RUNNER_TEMP/dmg"
+          rm "$dmg"
+          chmod 755 "$CLI"
+          echo "DMG=$dmg" >> "$GITHUB_ENV"
+      - name: The certificate, into a keychain of its own
+        env:
+          CERT: ${{ secrets.APPLE_CERTIFICATE }}
+          CERT_PASS: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          P8: ${{ secrets.APPLE_API_KEY_P8 }}
+        run: |
+          set -euo pipefail
+          missing=""
+          [ -n "$CERT" ]      || missing="$missing APPLE_CERTIFICATE(secret)"
+          [ -n "$CERT_PASS" ] || missing="$missing APPLE_CERTIFICATE_PASSWORD(secret)"
+          [ -n "$P8" ]        || missing="$missing APPLE_API_KEY_P8(secret)"
+          [ -n "$ISSUER" ]    || missing="$missing APPLE_API_ISSUER(variable)"
+          [ -n "$KEY_ID" ]    || missing="$missing APPLE_API_KEY(variable)"
+          if [ -n "$missing" ]; then
+            echo "::error::APPLE_SIGNING_IDENTITY is set but these are not:$missing"
+            exit 1
+          fi
+          kc="$RUNNER_TEMP/sign.keychain-db"
+          echo "KEYCHAIN=$kc" >> "$GITHUB_ENV"
+          kp=$(uuidgen)
+          security create-keychain -p "$kp" "$kc"
+          security set-keychain-settings -lut 7200 "$kc"
+          security unlock-keychain -p "$kp" "$kc"
+          printf '%s' "$CERT" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+          security import "$RUNNER_TEMP/cert.p12" -k "$kc" -P "$CERT_PASS" -T /usr/bin/codesign
+          rm "$RUNNER_TEMP/cert.p12"
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$kp" "$kc" > /dev/null
+          # shellcheck disable=SC2046 # one argument for each keychain
+          security list-keychains -d user -s "$kc" $(security list-keychains -d user | tr -d '"')
+          security find-identity -v -p codesigning "$kc" | grep -F "\"$IDENTITY\"" \
+            || { echo "::error::the certificate has no identity named '$IDENTITY'"; exit 1; }
+          (umask 077 && printf '%s\n' "$P8" > "$RUNNER_TEMP/AuthKey.p8")
+      # A staple is Apple's word carried in the file, for a Mac that is offline. A bare program cannot
+      # carry one: macOS asks Apple when it is first run.
+      - name: Sign and notarise
+        run: |
+          set -euo pipefail
+          sign() { codesign --force --timestamp --keychain "$KEYCHAIN" --sign "$IDENTITY" "$@"; }
+          notary() { xcrun notarytool "$@" --key "$RUNNER_TEMP/AuthKey.p8" --key-id "$KEY_ID" --issuer "$ISSUER"; }
+          notarise() {
+            out=$(notary submit "$1" --wait --timeout 25m --output-format json)
+            echo "$out"
+            if [ "$(printf '%s' "$out" | plutil -extract status raw -)" != Accepted ]; then
+              notary log "$(printf '%s' "$out" | plutil -extract id raw -)" || true
+              echo "::error::Apple did not accept $1"
+              exit 1
+            fi
+          }
+          sign --options runtime "$APP"
+          sign --options runtime "$CLI"
+          ditto -c -k --keepParent "$APP" "$RUNNER_TEMP/app.zip"
+          notarise "$RUNNER_TEMP/app.zip"
+          ditto -c -k "$CLI" "$RUNNER_TEMP/cli.zip"
+          notarise "$RUNNER_TEMP/cli.zip"
+          xcrun stapler staple "$APP"
+          gui/macos/dmg.sh "$APP" "$DMG"
+          sign "$DMG"
+          notarise "$DMG"
+          xcrun stapler staple "$DMG"
+          packaging/package.sh darwin-arm64
+      - name: Every signature verifies, and Gatekeeper agrees
+        run: |
+          set -euo pipefail
+          for f in "$APP" "$CLI"; do
+            codesign --verify --deep --strict --verbose=2 "$f"
+            codesign -d --verbose=2 "$f" > "$RUNNER_TEMP/cs.txt" 2>&1
+            cat "$RUNNER_TEMP/cs.txt"
+            for want in '^Authority=Developer ID Application' 'flags=.*runtime' '^Timestamp='; do
+              grep -q "$want" "$RUNNER_TEMP/cs.txt" || { echo "::error::$f: no $want in its signature"; exit 1; }
+            done
+          done
+          "$APP/Contents/MacOS/encedo-bridge-gui" -version
+          "$CLI" version
+          xcrun stapler validate "$APP"
+          spctl --assess --type execute --verbose=2 "$APP"
+          xcrun stapler validate "$DMG"
+          spctl --assess --type open --context context:primary-signature --verbose=2 "$DMG"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: signed-macos
+          path: dist/packages/
+          if-no-files-found: error
+          retention-days: 7
+      - name: Remove the keychain and the key
+        if: always()
+        run: |
+          [ -z "${KEYCHAIN:-}" ] || security delete-keychain "$KEYCHAIN" || true
+          rm -f "$RUNNER_TEMP/AuthKey.p8" "$RUNNER_TEMP/cert.p12"
+
+  # Goes on when the signing was skipped, not when it failed.
+  draft:
+    name: draft release
+    needs: [built, sign-windows, sign-macos]
+    if: >-
+      !cancelled() && startsWith(github.ref, 'refs/tags/v') && needs.built.result == 'success' &&
+      contains(fromJSON('["success", "skipped"]'), needs.sign-windows.result) &&
+      contains(fromJSON('["success", "skipped"]'), needs.sign-macos.result)
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: read
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      # By id: download-artifact takes the highest id of a name, which after a re-run is not always the newest.
+      - name: Download from CI
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IDS: ${{ needs.built.outputs.gui }} ${{ needs.built.outputs.cli }}
+        run: |
+          set -euo pipefail
+          mkdir -p packages
+          for id in $IDS; do
+            gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > part.zip
+            unzip -q part.zip -d packages
+            rm part.zip
+          done
+      # The signed ones have the same names and take the place of those as built.
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: signed-*
+          path: packages
+          merge-multiple: true
+      - name: Twelve packages
+        run: test "$(find packages -type f -name 'encedo-bridge-*' | wc -l)" -eq 12
+      - run: cd packages && sha256sum encedo-bridge-* > SHA256SUMS && cat SHA256SUMS
+      - run: gh release create "$GITHUB_REF_NAME" --draft --verify-tag --title "Encedo Bridge ${GITHUB_REF_NAME#v}" --generate-notes packages/*

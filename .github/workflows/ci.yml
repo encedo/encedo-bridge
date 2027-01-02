@@ -1,0 +1,226 @@
+name: CI
+
+# Every push to a branch, every pull request, or by hand: tests, both programs and their packages, for
+# Linux and Windows (amd64, arm64) and macOS (Apple silicon). The window links a GUI toolkit through cgo,
+# so each one is built on its own kind of machine; the Linux and Windows packages are then made in one
+# place, and each is installed on its system.
+#
+# A release signs these very packages (release.yml): a tag builds nothing. The run keeps, for 30 days,
+# each name followed by -<version>-<commit>:
+#
+#   encedo-bridge-gui       the .dmg, .deb, .rpm and setup.exe, with both programs (the .dmg: the window)
+#   encedo-bridge-cli       the command line alone
+#   encedo-bridge-programs  what release.yml signs and makes the Windows and macOS packages of
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A newer push replaces the run of an older one.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: ${{ matrix.goos }}-${{ matrix.goarch }}
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # The older Ubuntu: a program built against its glibc also runs on newer systems.
+          - { goos: linux,   goarch: amd64, runner: ubuntu-22.04 }
+          - { goos: linux,   goarch: arm64, runner: ubuntu-22.04-arm }
+          - { goos: darwin,  goarch: arm64, runner: macos-latest }
+          - { goos: windows, goarch: amd64, runner: windows-latest }
+          - { goos: windows, goarch: arm64, runner: windows-11-arm }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: "**/go.sum"
+      - name: Window toolkit libraries (Linux)
+        if: matrix.goos == 'linux'
+        run: sudo apt-get update && sudo apt-get install -y gcc libgl1-mesa-dev xorg-dev libxkbcommon-dev libwayland-dev wayland-protocols libegl1-mesa-dev
+      # The compiler on the Windows ARM runner's PATH is the x64 one, and the arm64 runtime/cgo
+      # assembly does not pass through it. This puts a native aarch64 toolchain first (the same
+      # pinned archive encedo-wg-hsm builds with).
+      - name: C compiler (Windows on ARM)
+        if: matrix.goos == 'windows' && matrix.goarch == 'arm64'
+        shell: bash
+        run: |
+          set -eu
+          ver=20260908
+          sum=7fe35f60407473c420ac72b25137f54385b0affd2c42efd507c0062fc626ab56
+          zip=llvm-mingw-$ver-ucrt-aarch64.zip
+          work=../_toolchain
+          mkdir -p "$work"
+          curl -sSLf -o "$work/$zip" "https://github.com/mstorsjo/llvm-mingw/releases/download/$ver/$zip"
+          echo "$sum  $work/$zip" | sha256sum -c -
+          powershell -NoProfile -Command "Expand-Archive -Force '$work/$zip' '$work/x'"
+          bin="$(cd "$work/x/llvm-mingw-$ver-ucrt-aarch64/bin" && pwd -W)"
+          "$bin/aarch64-w64-mingw32-gcc.exe" --version | head -1
+          {
+            echo "CC=$bin/aarch64-w64-mingw32-gcc.exe"
+            echo "CXX=$bin/aarch64-w64-mingw32-g++.exe"
+          } >> "$GITHUB_ENV"
+      - name: Test
+        shell: bash
+        run: |
+          # What failed is also said on the run's page, which needs no login to read.
+          check() {
+            { go vet ./... && go test ./...; } 2>&1 | tee "$RUNNER_TEMP/test.log" && return
+            echo "::error title=${{ matrix.goos }}-${{ matrix.goarch }}::$(grep -v '^ok\|no test files' "$RUNNER_TEMP/test.log" | tail -40 | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')"
+            return 1
+          }
+          check && cd gui && check
+      - name: Build
+        shell: bash
+        run: |
+          if [ "${{ matrix.goos }}" = darwin ]; then
+            gui/macos/build.sh
+          else
+            packaging/build.sh
+          fi
+      - uses: actions/upload-artifact@v7
+        with:
+          name: bin-${{ matrix.goos }}-${{ matrix.goarch }}
+          path: |
+            dist/bin/
+            dist/packages/
+          if-no-files-found: error
+          retention-days: 7
+
+  package:
+    name: packages
+    needs: build
+    runs-on: ubuntu-24.04
+    outputs:
+      stamp: ${{ steps.stamp.outputs.stamp }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Version and commit
+        id: stamp
+        run: echo "stamp=$(packaging/version.sh)-${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: "**/go.sum"
+      - run: sudo apt-get update && sudo apt-get install -y nsis zip
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: bin-*
+          path: dist
+          merge-multiple: true
+      - run: packaging/package.sh linux-amd64 linux-arm64 windows-amd64 windows-arm64 darwin-arm64
+      - name: Twelve packages
+        run: test "$(find dist/packages -name 'encedo-bridge-*' | wc -l)" -eq 12
+      - uses: actions/upload-artifact@v7
+        with:
+          name: encedo-bridge-gui-${{ steps.stamp.outputs.stamp }}
+          path: |
+            dist/packages/encedo-bridge-*
+            !dist/packages/encedo-bridge-cli-*
+          if-no-files-found: error
+          retention-days: 30
+      - uses: actions/upload-artifact@v7
+        with:
+          name: encedo-bridge-cli-${{ steps.stamp.outputs.stamp }}
+          path: dist/packages/encedo-bridge-cli-*
+          if-no-files-found: error
+          retention-days: 30
+      - uses: actions/upload-artifact@v7
+        with:
+          name: encedo-bridge-programs-${{ steps.stamp.outputs.stamp }}
+          path: |
+            dist/bin/
+            dist/packages/*.dmg
+            !dist/bin/linux-*/**
+          if-no-files-found: error
+          retention-days: 30
+
+  # Installed as a person would, asked for its version, and removed again.
+  try:
+    name: install on ${{ matrix.os }}-${{ matrix.arch }}
+    needs: package
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: linux,   arch: amd64, runner: ubuntu-24.04 }
+          - { os: linux,   arch: arm64, runner: ubuntu-24.04-arm }
+          - { os: windows, arch: amd64, runner: windows-latest }
+          - { os: windows, arch: arm64, runner: windows-11-arm }
+          - { os: macos,   arch: arm64, runner: macos-latest }
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: encedo-bridge-gui-${{ needs.package.outputs.stamp }}
+      - uses: actions/download-artifact@v8
+        if: matrix.os == 'macos'
+        with:
+          name: encedo-bridge-cli-${{ needs.package.outputs.stamp }}
+      - name: Debian package
+        if: matrix.os == 'linux'
+        run: |
+          set -eu
+          sudo apt-get update
+          sudo apt-get install -y ./encedo-bridge-*-linux-${{ matrix.arch }}.deb
+          encedo-bridge version
+          if ldd /usr/bin/encedo-bridge-gui | grep "not found"; then exit 1; fi
+          encedo-bridge-gui -version
+          # The service is there, in order, and off until somebody turns it on.
+          systemd-analyze --user verify /usr/lib/systemd/user/encedo-bridge.service
+          test "$(systemctl --global is-enabled encedo-bridge.service || true)" = disabled
+          sudo apt-get remove -y encedo-bridge
+          test ! -e /usr/bin/encedo-bridge
+          test ! -e /usr/lib/systemd/user/encedo-bridge.service
+      - name: RPM package
+        if: matrix.os == 'linux'
+        run: |
+          docker run --rm -v "$PWD:/p:ro" fedora:latest sh -euc '
+            dnf install -y /p/encedo-bridge-*-linux-${{ matrix.arch }}.rpm
+            encedo-bridge version
+            encedo-bridge-gui -version'
+      - name: Windows installer
+        if: matrix.os == 'windows'
+        shell: pwsh
+        run: |
+          $setup = (Get-Item "encedo-bridge-*-windows-${{ matrix.arch }}-setup.exe").FullName
+          $dir = "$env:LOCALAPPDATA\Programs\Encedo Bridge"
+          $p = Start-Process $setup /S -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "the installer ended with $($p.ExitCode)" }
+          & "$dir\encedo-bridge.exe" version
+          if ($LASTEXITCODE -ne 0) { throw "encedo-bridge does not run" }
+          # A window program: no console output, so its exit code and the version in the file.
+          $p = Start-Process "$dir\encedo-bridge-gui.exe" -ArgumentList '-version' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "encedo-bridge-gui does not run: $($p.ExitCode)" }
+          (Get-Item "$dir\encedo-bridge-gui.exe").VersionInfo | Format-List ProductName, ProductVersion
+          if (-not (Test-Path "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Encedo Bridge.lnk")) { throw "no Start menu entry" }
+          Start-Process "$dir\uninstall.exe" /S -Wait
+          # The uninstaller goes on from a copy of itself.
+          foreach ($i in 1..20) { if (-not (Test-Path $dir)) { break }; Start-Sleep 1 }
+          if (Test-Path $dir) { Get-ChildItem $dir; throw "the uninstaller left files" }
+      - name: Disk image
+        if: matrix.os == 'macos'
+        run: |
+          set -eu
+          hdiutil attach -nobrowse -mountpoint "$RUNNER_TEMP/dmg" encedo-bridge-*-macos-arm64.dmg
+          for f in .DS_Store .background.tiff Applications; do test -e "$RUNNER_TEMP/dmg/$f"; done
+          codesign --verify --deep --strict "$RUNNER_TEMP/dmg/Encedo Bridge.app"
+          "$RUNNER_TEMP/dmg/Encedo Bridge.app/Contents/MacOS/encedo-bridge-gui" -version
+          hdiutil detach "$RUNNER_TEMP/dmg"
+      - name: Command line
+        if: matrix.os == 'macos'
+        run: |
+          set -eu
+          tar -xzf encedo-bridge-cli-*-macos-arm64.tar.gz --strip-components 1 -C "$RUNNER_TEMP"
+          "$RUNNER_TEMP/encedo-bridge" version
+          plutil -lint "$RUNNER_TEMP/com.encedo.bridge.cli.plist"

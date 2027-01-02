@@ -75,7 +75,7 @@ cd gui && BRIDGE_SNAPSHOTS=<dir> go test .  # also writes pictures of the window
 ```
 
 They need no PPA, gateway or internet. On Linux the window's tests need the build headers named in
-[build.yml](../.github/workflows/build.yml), no display.
+[ci.yml](../.github/workflows/ci.yml), no display.
 
 ## Packages
 
@@ -86,9 +86,10 @@ They need no PPA, gateway or internet. On Linux the window's tests need the buil
 | `packaging/package.sh <os-arch>...` | Linux or macOS (Windows for its own) | `.deb`, `.rpm`, Windows `setup.exe` (needs `makensis`), command-line archives |
 | `packaging/licences.sh` | any | `THIRD_PARTY_LICENSES.txt`; run it after a change of dependencies |
 
-All packages end up in `dist/packages/`. The [Build workflow](../.github/workflows/build.yml) does this on every push
-to `main` and every pull request: tests and builds on all five targets, makes the packages, installs each on its
-system, asks for the version and uninstalls it. The result is the run's artifact `packages`.
+All packages end up in `dist/packages/`. The [CI workflow](../.github/workflows/ci.yml) does this on every push
+and every pull request: tests and builds on all five targets, makes the packages, installs each on its system, asks
+for the version and uninstalls it. The run keeps them for 30 days, each name followed by `-<version>-<commit>`:
+`encedo-bridge-gui`, `encedo-bridge-cli`, and `encedo-bridge-programs`, which a release signs.
 
 The disk image's window is made by hand once and copied by `gui/macos/dmg.sh`: `dmg-background.svg` is the picture
 (rendered at 660x430 and 1320x860, joined by `tiffutil -cathidpicheck` into `dmg-background.tiff`), and
@@ -102,16 +103,23 @@ Linux programs are built on Ubuntu 22.04, so they need glibc 2.35 or later.
 
 ## Releases
 
-1. Set the version in `version/version.go`; it is written nowhere else. Merge it and wait for a green build.
-2. Tag that commit `v<version>` and push the tag. The workflow checks that the tag names the version.
-3. Approve the signing when the run waits for it, once for Windows and once for macOS. The packages are then made,
-   tried on each system and put with `SHA256SUMS` into a **draft** release.
-4. Try the packages from the draft, then publish it.
+A tag builds nothing. The [Release workflow](../.github/workflows/release.yml) takes the packages CI made of the same
+commit, signs them and puts them in a draft: what goes out is what was tested.
+
+1. Set the version in `version/version.go`; it is written nowhere else. Push it to `main` and wait for a green CI.
+2. Tag that commit `v<version>` and push the tag. The run stops at once when the tag does not name the version, or
+   when CI has no green run of the commit: wait for CI, then run it again. After 30 days CI's packages are gone; run
+   CI for the commit again first.
+3. Approve the signing when the run waits for it, for Windows and for macOS. The twelve packages and `SHA256SUMS` are
+   then put into a **draft** release.
+4. Try the packages from the draft, then publish it. CI installed them before they were signed; the signing checks
+   the signatures and that the programs start.
 
 ### Signing
 
-To try it without a release: **Actions > Build > Run workflow**, with *sign* ticked. Each system is signed only when
-its first variable below is set; otherwise its packages are made of the programs as built. A signing that fails stops
+To try it without a release: **Actions > Release > Run workflow**. It signs the packages of the branch's last commit and
+keeps them as artifacts. Each system is signed only when
+its first variable below is set; otherwise its packages go out as built. A signing that fails stops
 the run, so nothing unsigned goes out by mistake. The setup is that of hem-ssh-agent; in Azure the bridge has an
 application of its own, on the same signing account.
 
