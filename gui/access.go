@@ -44,6 +44,7 @@ func (u *ui) buildAccess() {
 	u.who = widget.NewRadioGroup([]string{everyone, onlyThese}, nil)
 	u.who.Required = true
 	u.who.OnChanged = func(string) {
+		u.win.Canvas().Unfocus() // or the ring around it stays, also when the other one is chosen
 		u.recheckAccess()
 		u.render()
 	}

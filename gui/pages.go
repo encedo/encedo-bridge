@@ -153,6 +153,7 @@ func (u *ui) go2(p page) {
 	}
 	leaving := u.page == pageAccess && p != pageAccess
 	u.page, u.problem, u.message = p, "", ""
+	u.win.Canvas().Unfocus() // what had the focus is kept for the next time: without its ring
 	if leaving {
 		u.leaveAccess()
 	}

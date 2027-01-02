@@ -2,8 +2,13 @@ package main
 
 import (
 	"context"
+	"image/color"
 	"strings"
 	"testing"
+
+	"fyne.io/fyne/v2"
+	"fyne.io/fyne/v2/canvas"
+	"fyne.io/fyne/v2/test"
 
 	"github.com/encedo/encedo-bridge/bridge"
 	"github.com/encedo/encedo-bridge/ppa"
@@ -139,4 +144,41 @@ func TestAccessForgetsTheLogin(t *testing.T) {
 	if len(u.tokens) != 0 {
 		t.Fatal("the login is still kept")
 	}
+}
+
+// A choice that was clicked does not keep the ring of the keyboard's focus: the page is made anew after
+// each one, and the rings of both stayed.
+func TestNoRingAfterAChoice(t *testing.T) {
+	u := newTestUI(t, variantLight)
+	on(func() {
+		u.cfg.Name = "myppa.go.ence.do"
+		u.page = pageAccess
+		u.render()
+	})
+	choices := func() []fyne.CanvasObject { return test.WidgetRenderer(u.who).Objects() }
+	rings := func() (n int) {
+		for _, c := range choices() {
+			for _, o := range test.WidgetRenderer(c.(fyne.Widget)).Objects() {
+				if ring, ok := o.(*canvas.Circle); ok && ring.FillColor != color.Transparent {
+					n++
+				}
+			}
+		}
+		return n
+	}
+	choose := func(i int) { choices()[i].(fyne.Tappable).Tapped(&fyne.PointEvent{}) }
+	on(func() {
+		for _, i := range []int{1, 0, 1} {
+			if choose(i); rings() != 0 {
+				t.Errorf("choice %d: %d rings", i, rings())
+			}
+		}
+		choose(1) // the same again: nothing changes, until the page is left
+		u.go2(pageSettings)
+		u.page = pageAccess
+		if u.render(); rings() != 0 {
+			t.Errorf("back on the page: %d rings", rings())
+		}
+	})
+	snapshot(t, u, "access-chosen")
 }
